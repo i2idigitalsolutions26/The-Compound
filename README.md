@@ -1,6 +1,6 @@
 # THE COMPOUND
 
-**Built From The Ground Up.** Roots. Ambition. Culture.
+**Built From The Ground Up.** A lifestyle built on brotherhood, culture, faith, and growth.
 More Than A Lifestyle. It's a Legacy — Est. 2026.
 
 A private digital headquarters for three lifelong friends: paper-trading

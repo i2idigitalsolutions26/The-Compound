@@ -573,7 +573,7 @@ async function renderDashboard(main) {
   main.innerHTML = `
     <div class="eyebrow">${esc(groupName)} · Private Headquarters</div>
     <h2 class="page-title">${greeting}, ${esc(first)}.</h2>
-    <p class="page-sub">Roots. Ambition. Culture. More Than A Lifestyle. It's a Legacy — three friends building from the ground up. This is home base.</p>
+    <p class="page-sub">A lifestyle built on brotherhood, culture, faith, and growth. More Than A Lifestyle. It's a Legacy — three friends building from the ground up. This is home base.</p>
     <div class="welcome-meta">
       <span><strong>${today}</strong></span>
       <span>More Than A Lifestyle. It's a Legacy</span><span>Est. 2026</span>

@@ -57,7 +57,7 @@ button{font-family:inherit;cursor:pointer}
 .entry .seal{margin-bottom:22px}
 .entry h1{font-family:var(--serif);font-weight:600;font-size:clamp(2rem,6vw,3.2rem);letter-spacing:.12em}
 .entry .slogan{font-family:var(--condensed);letter-spacing:.42em;font-size:.8rem;color:var(--gold);margin:14px 0 6px;text-indent:.42em}
-.entry .origin{font-family:var(--condensed);letter-spacing:.3em;font-size:.68rem;color:var(--stone);text-indent:.3em}
+.entry .origin{font-family:var(--condensed);letter-spacing:.18em;font-size:.68rem;line-height:1.9;color:var(--stone);text-indent:.18em;max-width:520px}
 .entry-card{
   width:100%;max-width:420px;margin-top:34px;text-align:left;
   background:var(--graphite-2);border:1px solid var(--line);border-radius:var(--radius);
