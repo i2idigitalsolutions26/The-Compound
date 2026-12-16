@@ -4,8 +4,8 @@
 More Than A Lifestyle. It's a Legacy — Est. 2026.
 
 A private digital headquarters for three lifelong friends: paper-trading
-competition, game-day predictions, goals and accountability, faith, music
-discovery and production, business building, and a League board keeping
+competition, game-day predictions, goals and accountability, faith,
+workout accountability, business building, and a League board keeping
 score on all of it. Invitation-based. Paper trading only — no real money.
 
 This is an independent brand. No i2i Digital Solutions branding anywhere.
@@ -13,8 +13,8 @@ This is an independent brand. No i2i Digital Solutions branding anywhere.
 ## Stack
 
 - **Cloudflare Pages** — hosts this folder as a static site (no build step).
-- **Supabase** — Auth, Postgres with Row Level Security, Storage for Studio
-  audio, and server-side functions for anything that must not be tampered
+- **Supabase** — Auth, Postgres with Row Level Security, and
+  server-side functions for anything that must not be tampered
   with (founding claim, invite redemption, later: trades and points).
 - Plain HTML/CSS/JS + the Supabase JS client via CDN.
 
@@ -28,8 +28,8 @@ This is an independent brand. No i2i Digital Solutions branding anywhere.
   founders) and a circular heritage seal, both inline SVG and
   single-color capable.
 - **App shell** — desktop sidebar + mobile top bar/bottom nav, all ten
-  sections (Dashboard, The Market, Game Day, The Grind, Faith, Release
-  Radar, The Studio, Business, The League, Live). Dashboard greets the
+  sections (Dashboard, The Market, Game Day, The Grind, Faith, The
+  Challenge, Business, The League, Live). Dashboard greets the
   member by name with honest empty states; unbuilt sections name the phase
   that builds them. No fabricated data anywhere.
 - **Auth flows** wired to Supabase Auth: founding-member claim (first user
@@ -195,6 +195,37 @@ Checked 2026-12-16 from the browser's perspective:
 3. Deploy the updated frontend as usual (assets cache-busted
    with `?v=4`).
 
+### Phase 3c — music removed, The Compound Challenge added
+
+Owner decision 2026-12-16: all music functionality removed
+(the Release Radar and Studio sections were never built beyond
+Phase 4 empty states and schema skeleton; verified empty in
+the live database before removal) and replaced with **The
+Compound Challenge**, a workout accountability feature:
+
+- **Check in** — "Did you work out today?" with workout type
+  (Legs, Push, Pull, Shoulders, Arms, Full Body, Cardio,
+  Sports Training, Other). One check-in per member per day
+  (America/New_York), editable type same day, undo for today.
+- **History + streaks** — own workout history, this-week dots
+  (Monday–Sunday), current and longest consecutive-day streaks.
+- **Leaderboard** — members ranked by total check-ins, current
+  streak breaks ties, with this-week counts. No points are
+  awarded for workouts; the board ranks consistency.
+- **Feed** — check-ins post to the activity feed server-side;
+  same-day type changes update the entry, undo removes it.
+- **Dashboard** — a Challenge card shows today's status and
+  streak.
+- **Storage/API discipline** — one new table
+  (`workout_checkins`), no Realtime, no photo/video uploads,
+  reuses existing auth/profiles/group. The migration
+  (`supabase/phase3c.sql`, idempotent) drops the eight empty
+  music tables, the empty audio storage bucket, and the music
+  scoring rules (guarded so ledger-referenced rules would
+  survive), then creates the Challenge table, RLS, and RPCs.
+  Run it once after `phase3b.sql`, then deploy the frontend
+  (assets cache-busted with `?v=7`).
+
 ## Setup (one time)
 
 1. **Create the Supabase project.** supabase.com → New project → name it
@@ -242,14 +273,16 @@ Checked 2026-12-16 from the browser's perspective:
   real quotes (Twelve Data; honest unavailable state without a
   key), Game Day ESPN schedules and lock-at-start predictions
   scored 10/20/50.
-- **Phase 4 — Creative**: Release Radar, The Studio uploads/playback,
-  Business ventures/milestones, Live events.
+- **Phase 4 — Business + Live**: Business ventures/milestones,
+  Live events. (Music sections removed by owner decision
+  2026-12-16; The Compound Challenge workout accountability
+  shipped in Phase 3c instead.)
 - **Phase 5 — Polish**: notifications, admin controls (The Office),
   integration health, mobile pass, security testing.
 
 ## Ground rules (from the master spec)
 
-- Never fabricate prices, scores, releases, or Scripture. Missing data
+- Never fabricate prices, scores, or Scripture. Missing data
   shows an honest unavailable state.
 - Points, trades, and prediction scoring are server-side only; the client
   can never edit balances, outcomes, or history.

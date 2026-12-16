@@ -318,3 +318,15 @@ article.card textarea:focus{outline:none;border-color:var(--gold)}
 /* ---------- Phase 3b: portfolio graph + stocks to watch ---------- */
 .portfolio-chart{width:100%;height:200px;display:block}
 .sparkline{width:100%;height:48px;display:block;margin:8px 0 4px}
+
+/* ---------- The Compound Challenge ---------- */
+.workout-types{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0 4px}
+.workout-type{padding:9px 15px;font-size:.74rem}
+.challenge-checkin .btn.small{margin-top:16px}
+.week-dots{display:flex;gap:8px;margin:16px 0 8px}
+.week-dot{width:34px;height:34px;border-radius:50%;border:1px solid var(--line);
+  display:flex;align-items:center;justify-content:center;
+  font-family:var(--condensed);font-size:.72rem;letter-spacing:.08em;color:var(--stone)}
+.week-dot.done{background:rgba(107,38,56,.65);border-color:var(--burgundy-bright);color:var(--ivory)}
+.week-dot.today{border-color:var(--gold);color:var(--gold)}
+.week-dot.done.today{background:var(--burgundy);color:var(--ivory)}

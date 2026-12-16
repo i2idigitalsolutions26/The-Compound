@@ -1,7 +1,9 @@
 // ============================================================
-// THE COMPOUND — Phase 3 competition
+// THE COMPOUND — Phase 3 competition + Compound Challenge
 // Dashboard feed · The Grind · Faith · The League ·
-// The Market paper trading · Game Day predictions.
+// The Market paper trading · Game Day predictions ·
+// The Compound Challenge workout accountability.
+// (Music sections removed by owner decision 2026-12-16.)
 // Phase 1 foundation (brand, shell, auth) preserved.
 // Points, trades, and prediction scoring are server-side only
 // (supabase/phase2.sql + phase3.sql) — this client never
@@ -15,13 +17,12 @@ const SECTIONS = [
   { id: "gameday",      label: "Game Day",     phase: 3, blurb: "Real schedules, predictions that lock at game time, scored 10 / 20 / 50. No invented scores, ever." },
   { id: "grind",        label: "The Grind",    phase: 2, blurb: "Goals, streaks, and accountability. Daily goals 10 points, weekly 25, seven-day streak 50." },
   { id: "faith",        label: "Faith",        phase: 2, blurb: "Daily Scripture from a licensed source, private journals, and prayer intentions you control." },
-  { id: "radar",        label: "Release Radar",phase: 4, blurb: "Upcoming releases, voting, and predictions — sourced, never fabricated." },
-  { id: "studio",       label: "The Studio",   phase: 4, blurb: "Projects, audio uploads, versions, and feedback. A real collaboration workspace." },
+  { id: "challenge",    label: "The Challenge",phase: 3, blurb: "The Compound Challenge: check in your workout, protect the streak, climb the board." },
   { id: "business",     label: "Business",     phase: 4, blurb: "Ventures, milestones, and practical accountability for building something real." },
   { id: "league",       label: "The League",   phase: 2, blurb: "The championship board: rankings, achievements, and a permanent, auditable point ledger." },
   { id: "live",         label: "Live",         phase: 4, blurb: "Scheduled sessions, watch parties, and shared experiences with RSVPs." },
 ];
-const LIVE_SECTIONS = ["dashboard", "market", "gameday", "grind", "faith", "league"];
+const LIVE_SECTIONS = ["dashboard", "market", "gameday", "grind", "faith", "challenge", "league"];
 
 const $ = (sel) => document.querySelector(sel);
 const cfg = window.COMPOUND_CONFIG || {};
@@ -243,6 +244,7 @@ function goTo(id) {
     gameday: renderGameDay,
     grind: renderGrind,
     faith: renderFaith,
+    challenge: renderChallenge,
     league: renderLeague,
   }[id];
   if (!render) {
@@ -311,9 +313,7 @@ const ACTIVITY_LABELS = {
   daily_goal: "Daily goals", weekly_goal: "Weekly goals",
   seven_day_streak: "Streak bonuses", daily_scripture: "Daily Scripture",
   correct_winner: "Game Day picks", winner_margin_within_5: "Game Day picks",
-  exact_score: "Game Day picks", release_vote: "Release Radar",
-  correct_popular_release: "Release Radar", music_upload: "The Studio",
-  collaboration: "The Studio", business_milestone: "Business",
+  exact_score: "Game Day picks", business_milestone: "Business",
   weekly_stock_review: "The Market", research_thesis: "The Market",
 };
 
@@ -530,6 +530,19 @@ async function renderDashboard(main) {
   const dailyGoals = goals.filter((g) => g.frequency === "daily");
   const goalsDoneToday = dailyGoals.filter((g) => doneToday.has(g.id)).length;
 
+  let challengeToday = null, challengeStreak = 0, challengeReady = true;
+  try {
+    const { data: myCheckins, error: checkinErr } = await sb
+      .from("workout_checkins").select("workout_date, workout_type")
+      .eq("user_id", currentUser.id)
+      .order("workout_date", { ascending: false }).limit(120);
+    if (checkinErr) throw checkinErr;
+    challengeToday = (myCheckins || []).find(
+      (c) => c.workout_date === todayET()) || null;
+    challengeStreak = workoutStreaks(
+      (myCheckins || []).map((c) => c.workout_date)).current;
+  } catch (e) { challengeReady = false; }
+
   let verse = null, verseDone = false;
   try { verse = await fetchScripture(); } catch (e) { verse = null; }
   verseDone = await scriptureDoneToday();
@@ -582,6 +595,13 @@ async function renderDashboard(main) {
             : ""}</p>
         ${dashSpark}
         <button class="btn ghost small" data-action="goto" data-target="market">Open The Market</button></article>
+      <article class="card"><h3>The Challenge</h3>
+        ${challengeReady
+          ? `<div class="big">${challengeToday ? esc(challengeToday.workout_type) + " ✓" : "Not yet"}</div>
+             <p class="note">${challengeToday ? "Checked in today." : "No workout check-in yet today."}
+               ${challengeStreak}-day streak.</p>`
+          : `<div class="big">—</div><p class="note">Challenge opens once its database update runs.</p>`}
+        <button class="btn ghost small" data-action="goto" data-target="challenge">Open The Challenge</button></article>
     </div>
     <div class="grid two">
       <article class="card"><h3>The League — Standings</h3>
@@ -614,7 +634,7 @@ async function renderDashboard(main) {
 const GOAL_CATEGORIES = [
   ["fitness", "Fitness"], ["career", "Career"], ["business", "Business"],
   ["financial", "Financial discipline"], ["faith", "Faith"],
-  ["personal", "Personal development"], ["music", "Music and creativity"],
+  ["personal", "Personal development"], ["creativity", "Creativity"],
   ["family", "Family"], ["other", "Other"],
 ];
 const GOAL_FREQUENCIES = [
@@ -921,6 +941,140 @@ async function renderFaith(main) {
     toast("Prayer intention added.");
     goTo("faith");
   });
+}
+
+
+/* ---------------- The Compound Challenge ----------------
+   Workout accountability. One check-in per member per day
+   (America/New_York), written through security-definer RPCs
+   (supabase/phase3c.sql) that also post to the feed.
+   Leaderboard ranks workouts — no points are awarded here. */
+const WORKOUT_TYPES = ["Legs", "Push", "Pull", "Shoulders", "Arms",
+  "Full Body", "Cardio", "Sports Training", "Other"];
+
+function dateKey(d) {
+  return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") +
+    "-" + String(d.getDate()).padStart(2, "0");
+}
+function shiftDateKey(key, days) {
+  const [y, m, d] = key.split("-").map(Number);
+  const dt = new Date(y, m - 1, d + days);
+  return dateKey(dt);
+}
+function workoutStreaks(dateKeys) {
+  const set = new Set(dateKeys);
+  const today = todayET();
+  let cursor = set.has(today) ? today : shiftDateKey(today, -1);
+  let current = 0;
+  while (set.has(cursor)) { current++; cursor = shiftDateKey(cursor, -1); }
+  let longest = 0, run = 0, prev = null;
+  [...set].sort().forEach((k) => {
+    run = prev && shiftDateKey(prev, 1) === k ? run + 1 : 1;
+    if (run > longest) longest = run;
+    prev = k;
+  });
+  return { current, longest };
+}
+function weekKeys() {
+  // Monday-start week containing today (ET).
+  const [y, m, d] = todayET().split("-").map(Number);
+  const dt = new Date(y, m - 1, d);
+  const dow = (dt.getDay() + 6) % 7; // Mon=0
+  const monday = dateKey(new Date(y, m - 1, d - dow));
+  return Array.from({ length: 7 }, (_, i) => shiftDateKey(monday, i));
+}
+async function loadCheckins() {
+  const { data, error } = await sb.from("workout_checkins")
+    .select("user_id, workout_date, workout_type")
+    .eq("group_id", groupId())
+    .order("workout_date", { ascending: false })
+    .limit(2000);
+  if (error) throw error;
+  return data || [];
+}
+function challengeStandings(roster, checkins) {
+  const wk = new Set(weekKeys());
+  return roster.map((m) => {
+    const mine = checkins.filter((c) => c.user_id === m.user_id);
+    const streaks = workoutStreaks(mine.map((c) => c.workout_date));
+    return {
+      ...m,
+      total: mine.length,
+      currentStreak: streaks.current,
+      longestStreak: streaks.longest,
+      thisWeek: mine.filter((c) => wk.has(c.workout_date)).length,
+    };
+  }).sort((a, b) => b.total - a.total || b.currentStreak - a.currentStreak);
+}
+
+async function renderChallenge(main) {
+  const [roster, checkins] = await Promise.all([loadRoster(), loadCheckins()]);
+  const today = todayET();
+  const mine = checkins.filter((c) => c.user_id === currentUser.id);
+  const todayRow = mine.find((c) => c.workout_date === today) || null;
+  const streaks = workoutStreaks(mine.map((c) => c.workout_date));
+  const wk = weekKeys();
+  const myWeek = new Set(mine.map((c) => c.workout_date));
+  const board = challengeStandings(roster, checkins);
+
+  const typeChips = WORKOUT_TYPES.map((t) => `
+    <button type="button" class="chip workout-type${todayRow && todayRow.workout_type === t ? " on" : ""}"
+      data-action="workout-type" data-type="${esc(t)}">${esc(t)}</button>`).join("");
+
+  const weekDots = wk.map((k, i) => `
+    <div class="week-dot${myWeek.has(k) ? " done" : ""}${k === today ? " today" : ""}">
+      <span>${"MTWTFSS"[i]}</span></div>`).join("");
+
+  const historyRows = mine.slice(0, 30).map((c) => `
+    <div class="board-row">
+      <span class="who"><strong>${esc(c.workout_type)}</strong>
+      <small>${new Date(c.workout_date + "T12:00:00").toLocaleDateString("en-US",
+        { weekday: "short", month: "short", day: "numeric", year: "numeric" })}</small></span>
+      ${c.workout_date === today ? `<span class="done-note">Today</span>` : ""}
+    </div>`).join("");
+
+  const boardRows = board.map((m, i) => `
+    <div class="board-row${i === 0 && m.total > 0 ? " first" : ""}${m.user_id === currentUser.id ? " me" : ""}">
+      <span class="rank">${i + 1}</span>
+      <span class="who">${esc(m.name)}
+        <small>${m.currentStreak}-day streak · ${m.thisWeek} this week</small></span>
+      <span class="pts">${m.total}<small>workouts</small></span></div>`).join("");
+
+  main.innerHTML = `
+    ${pageHead("The Compound Challenge", "Did You Work Out Today?",
+      "Check in, protect the streak, and keep the brotherhood honest. More Than A Lifestyle. It's a Legacy.")}
+    <div class="grid">
+      <article class="card challenge-checkin"><h3>Today's Check-In</h3>
+        ${todayRow
+          ? `<div class="big">${esc(todayRow.workout_type)} ✓</div>
+             <p class="note">Checked in for today. Change the type below if plans shifted.</p>`
+          : `<div class="big">Not yet</div>
+             <p class="note">Pick today's workout and check in.</p>`}
+        <div class="workout-types" data-selected="${todayRow ? esc(todayRow.workout_type) : ""}">${typeChips}</div>
+        <button class="btn small" data-action="workout-checkin">
+          ${todayRow ? "Update Check-In" : "Check In"}</button>
+        ${todayRow ? `<button class="btn ghost small" data-action="workout-undo">Undo Today</button>` : ""}
+        <p class="form-msg" id="challenge-msg" role="status"></p>
+      </article>
+      <article class="card"><h3>Your Streak</h3>
+        <div class="big">${streaks.current} day${streaks.current === 1 ? "" : "s"}</div>
+        <p class="note">Longest streak: ${streaks.longest} day${streaks.longest === 1 ? "" : "s"} ·
+          ${mine.length} total workout${mine.length === 1 ? "" : "s"}.</p>
+        <div class="week-dots">${weekDots}</div>
+        <p class="note small">This week, Monday to Sunday.</p>
+      </article>
+    </div>
+    <div class="grid two">
+      <article class="card"><h3>Challenge Leaderboard</h3>
+        <div class="board" style="margin-top:14px">${boardRows}</div>
+        <p class="note small">Ranked by total check-ins; current streak breaks ties.</p>
+      </article>
+      <article class="card"><h3>Your History</h3>
+        <div class="board" style="margin-top:14px">
+          ${historyRows || `<p class="note">No workouts logged yet. First check-in starts the record.</p>`}
+        </div>
+      </article>
+    </div>`;
 }
 
 /* ---------------- The League ---------------- */
@@ -2127,6 +2281,42 @@ document.addEventListener("click", async (e) => {
     if (action === "league-period") {
       leaguePeriod = btn.dataset.period;
       goTo("league");
+      return;
+    }
+
+    if (action === "workout-type") {
+      const wrap = btn.closest(".workout-types");
+      if (wrap) {
+        wrap.dataset.selected = btn.dataset.type;
+        wrap.querySelectorAll(".workout-type").forEach((c) =>
+          c.classList.toggle("on", c === btn));
+      }
+      return;
+    }
+
+    if (action === "workout-checkin") {
+      const wrap = document.querySelector(".workout-types");
+      const type = wrap && wrap.dataset.selected;
+      if (!type) {
+        setMsg("challenge-msg", "Pick a workout type first.");
+        return;
+      }
+      btn.disabled = true;
+      const { data, error } = await sb.rpc("check_in_workout", { p_type: type });
+      if (error) throw error;
+      toast(data.is_new
+        ? `Checked in — ${data.workout_type} day. Streak protected.`
+        : `Updated — ${data.workout_type} day.`);
+      goTo("challenge");
+      return;
+    }
+
+    if (action === "workout-undo") {
+      btn.disabled = true;
+      const { error } = await sb.rpc("undo_workout_checkin");
+      if (error) throw error;
+      toast("Today's check-in removed.");
+      goTo("challenge");
       return;
     }
 
