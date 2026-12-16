@@ -27,7 +27,7 @@ This is an independent brand. No i2i Digital Solutions branding anywhere.
   (Oswald), an architectural TC monogram (three structural columns = three
   founders) and a circular heritage seal, both inline SVG and
   single-color capable.
-- **App shell** — desktop sidebar + mobile top bar/bottom nav, all ten
+- **App shell** — desktop sidebar + mobile top bar/bottom nav, all nine
   sections (Dashboard, The Market, Game Day, The Grind, Faith, The
   Challenge, Business, The League, Live). Dashboard greets the
   member by name with honest empty states; unbuilt sections name the phase
@@ -226,6 +226,47 @@ Compound Challenge**, a workout accountability feature:
   Run it once after `phase3b.sql`, then deploy the frontend
   (assets cache-busted with `?v=7`).
 
+## What Phase 4 includes
+
+- **Business** — ventures on a brotherhood board: each founder
+  creates a venture (name, description, category/industry,
+  stage Idea/Building/Launched/Growing, optional https website),
+  edits and archives his own; everyone sees the board with owner
+  names. Milestones per venture (title, optional target date,
+  pending/done) with x/y progress. Completing a milestone banks
+  **25 points once** through the `complete_milestone` RPC
+  (ledger unique index makes re-awards impossible, even after a
+  reopen) and posts to the feed. Clients cannot set
+  `completed_at` directly.
+- **Live** — scheduled live sessions: title, description,
+  date/time, platform (YouTube/Twitch/Other), https stream link.
+  Host edits/cancels his own; founders RSVP Going / Can't Make
+  It (changeable until the event ends, enforced server-side);
+  who's in shows by name. The featured event (live now, else
+  next up) carries the embedded screen; other events open their
+  screen on tap. **The stream runs on the platform** — The
+  Compound holds the schedule, RSVPs, and screen; there is no
+  native streaming. Embeds are built only from a host whitelist
+  (`youtube.com`/`youtu.be` watch, shorts, live, and short
+  links; `twitch.tv` channel and VOD links) — arbitrary URLs
+  are never iframed and become a "Watch on …" link instead.
+  "Live now" is an honest time label: start time to +3 hours.
+  Event creation posts to the feed; no points for Live (none in
+  the scoring spec).
+- **Dashboard** — Business card (venture count, latest banked
+  milestone) and Live card (next up / live now).
+- **Data** — reuses the Phase 1 skeleton tables
+  (`business_projects`, `business_milestones`, `live_events`,
+  `live_event_attendees`) plus `category`/`website_url`/
+  `platform` columns; `business_members` remains unused.
+  No Realtime, no new APIs or keys.
+
+### Phase 4 setup
+
+Run `supabase/phase4.sql` once after `phase3c.sql`
+(idempotent), then deploy the frontend (assets cache-busted
+with `?v=8`).
+
 ## Setup (one time)
 
 1. **Create the Supabase project.** supabase.com → New project → name it
@@ -273,12 +314,16 @@ Compound Challenge**, a workout accountability feature:
   real quotes (Twelve Data; honest unavailable state without a
   key), Game Day ESPN schedules and lock-at-start predictions
   scored 10/20/50.
-- **Phase 4 — Business + Live**: Business ventures/milestones,
-  Live events. (Music sections removed by owner decision
-  2026-12-16; The Compound Challenge workout accountability
-  shipped in Phase 3c instead.)
-- **Phase 5 — Polish**: notifications, admin controls (The Office),
-  integration health, mobile pass, security testing.
+- **Phase 4 — Business + Live** *(built)*: Business
+  ventures/milestones (25 points per milestone, once), Live
+  events with RSVPs and whitelisted YouTube/Twitch embeds.
+  (Music sections removed by owner decision 2026-12-16; The
+  Compound Challenge workout accountability shipped in Phase 3c
+  instead.)
+- **Phase 5 — Polish/admin** *(remaining)*: notifications,
+  admin controls (The Office — invite-code UI), integration
+  health, mobile pass, security hardening (server-side
+  re-pricing), custom domain if wanted.
 
 ## Ground rules (from the master spec)
 

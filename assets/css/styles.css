@@ -1,6 +1,7 @@
 /* ============================================================
    THE COMPOUND — Atlanta After Dark brand system
-   ROOTS. AMBITION. CULTURE. — More Than A Lifestyle. It's a Legacy — Est. 2026
+   A lifestyle built on brotherhood, culture, faith, and growth.
+   More Than A Lifestyle. It's a Legacy — Est. 2026
    ============================================================ */
 :root{
   --midnight:#111111;
@@ -330,3 +331,19 @@ article.card textarea:focus{outline:none;border-color:var(--gold)}
 .week-dot.done{background:rgba(107,38,56,.65);border-color:var(--burgundy-bright);color:var(--ivory)}
 .week-dot.today{border-color:var(--gold);color:var(--gold)}
 .week-dot.done.today{background:var(--burgundy);color:var(--ivory)}
+
+/* ---------- Phase 4: Business + Live ---------- */
+.venture-card.archived{opacity:.62}
+.milestone-form{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:14px}
+.milestone-form input[type="text"]{flex:1 1 220px}
+.milestone-form input[type="date"]{flex:0 1 170px;width:auto}
+.milestone-form .btn.small{margin-top:0}
+.live-card.live-now{border-color:rgba(184,154,112,.55);
+  background:linear-gradient(180deg,rgba(107,38,56,.22),var(--graphite-2) 60%)}
+.tag.live-tag{color:var(--ivory);background:var(--burgundy);
+  border-color:var(--burgundy-bright)}
+.embed-wrap{position:relative;width:100%;aspect-ratio:16/9;margin-top:16px;
+  background:var(--midnight);border:1px solid var(--line-soft);
+  border-radius:10px;overflow:hidden}
+.embed-wrap iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+.live-card .btn.small{margin-top:12px}

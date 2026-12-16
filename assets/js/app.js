@@ -1,8 +1,9 @@
 // ============================================================
-// THE COMPOUND — Phase 3 competition + Compound Challenge
+// THE COMPOUND — Phases 1-4
 // Dashboard feed · The Grind · Faith · The League ·
 // The Market paper trading · Game Day predictions ·
-// The Compound Challenge workout accountability.
+// The Compound Challenge workout accountability ·
+// Business ventures/milestones · Live events/RSVPs.
 // (Music sections removed by owner decision 2026-12-16.)
 // Phase 1 foundation (brand, shell, auth) preserved.
 // Points, trades, and prediction scoring are server-side only
@@ -22,7 +23,7 @@ const SECTIONS = [
   { id: "league",       label: "The League",   phase: 2, blurb: "The championship board: rankings, achievements, and a permanent, auditable point ledger." },
   { id: "live",         label: "Live",         phase: 4, blurb: "Scheduled sessions, watch parties, and shared experiences with RSVPs." },
 ];
-const LIVE_SECTIONS = ["dashboard", "market", "gameday", "grind", "faith", "challenge", "league"];
+const LIVE_SECTIONS = ["dashboard", "market", "gameday", "grind", "faith", "challenge", "business", "league", "live"];
 
 const $ = (sel) => document.querySelector(sel);
 const cfg = window.COMPOUND_CONFIG || {};
@@ -245,7 +246,9 @@ function goTo(id) {
     grind: renderGrind,
     faith: renderFaith,
     challenge: renderChallenge,
+    business: renderBusiness,
     league: renderLeague,
+    live: renderLive,
   }[id];
   if (!render) {
     main.innerHTML = emptyStateHTML(SECTIONS.find((x) => x.id === id));
@@ -543,6 +546,39 @@ async function renderDashboard(main) {
       (myCheckins || []).map((c) => c.workout_date)).current;
   } catch (e) { challengeReady = false; }
 
+  // Phase 4 dashboard cards — degrade quietly until phase4.sql runs.
+  let bizVentures = null, bizLatestMilestone = null;
+  try {
+    const { data: ventures, error: bizErr } = await sb
+      .from("business_projects").select("id, name, status")
+      .eq("group_id", groupId()).neq("status", "archived");
+    if (bizErr) throw bizErr;
+    bizVentures = ventures || [];
+    if (bizVentures.length) {
+      const { data: ms } = await sb.from("business_milestones")
+        .select("title, completed_at, business_id")
+        .in("business_id", bizVentures.map((v) => v.id))
+        .not("completed_at", "is", null)
+        .order("completed_at", { ascending: false }).limit(1);
+      if (ms && ms.length) {
+        const owner = bizVentures.find((v) => v.id === ms[0].business_id);
+        bizLatestMilestone = { title: ms[0].title,
+          venture: owner ? owner.name : "" };
+      }
+    }
+  } catch (e) { bizVentures = null; }
+
+  let nextLive = null, liveReady = true;
+  try {
+    const { data: lives, error: liveErr } = await sb
+      .from("live_events").select("id, title, starts_at, platform, status")
+      .eq("group_id", groupId()).eq("status", "scheduled")
+      .gte("starts_at", new Date(Date.now() - 3 * 3600000).toISOString())
+      .order("starts_at", { ascending: true }).limit(1);
+    if (liveErr) throw liveErr;
+    nextLive = (lives && lives[0]) || null;
+  } catch (e) { liveReady = false; }
+
   let verse = null, verseDone = false;
   try { verse = await fetchScripture(); } catch (e) { verse = null; }
   verseDone = await scriptureDoneToday();
@@ -602,6 +638,25 @@ async function renderDashboard(main) {
                ${challengeStreak}-day streak.</p>`
           : `<div class="big">—</div><p class="note">Challenge opens once its database update runs.</p>`}
         <button class="btn ghost small" data-action="goto" data-target="challenge">Open The Challenge</button></article>
+      <article class="card"><h3>Business</h3>
+        ${bizVentures === null
+          ? `<div class="big">—</div><p class="note">Business opens once its database update runs.</p>`
+          : `<div class="big">${bizVentures.length} venture${bizVentures.length === 1 ? "" : "s"}</div>
+             <p class="note">${bizLatestMilestone
+               ? `Latest milestone: ${esc(bizLatestMilestone.title)}${bizLatestMilestone.venture ? " · " + esc(bizLatestMilestone.venture) : ""}`
+               : bizVentures.length
+                 ? "No milestones banked yet. First one is worth 25 points."
+                 : "No ventures on the board yet. Build something real."}</p>`}
+        <button class="btn ghost small" data-action="goto" data-target="business">Open Business</button></article>
+      <article class="card"><h3>Live</h3>
+        ${!liveReady
+          ? `<div class="big">—</div><p class="note">Live opens once its database update runs.</p>`
+          : nextLive
+            ? `<div class="big">${isLiveNow(nextLive) ? "LIVE NOW" : "Next Up"}</div>
+               <p class="note"><strong>${esc(nextLive.title)}</strong> · ${fmtEventTime(nextLive.starts_at)} · ${esc(platformLabel(nextLive.platform))}</p>`
+            : `<div class="big">Quiet</div>
+               <p class="note">No live sessions scheduled. Put one on the calendar.</p>`}
+        <button class="btn ghost small" data-action="goto" data-target="live">Open Live</button></article>
     </div>
     <div class="grid two">
       <article class="card"><h3>The League — Standings</h3>
@@ -1075,6 +1130,525 @@ async function renderChallenge(main) {
         </div>
       </article>
     </div>`;
+}
+
+/* ---------------- Business (Phase 4) ----------------
+   Ventures are owner-run and brotherhood-visible. Milestone
+   completion is RPC-only (25 points, once, feed entry). */
+const VENTURE_STAGES = [
+  ["idea", "Idea"], ["building", "Building"],
+  ["launched", "Launched"], ["growing", "Growing"],
+];
+const stageLabel = (v) =>
+  (VENTURE_STAGES.find(([k]) => k === v) || [v, v])[1];
+
+async function renderBusiness(main) {
+  const [roster, venturesRes] = await Promise.all([
+    loadRoster(),
+    sb.from("business_projects").select("*")
+      .eq("group_id", groupId())
+      .order("created_at", { ascending: true }),
+  ]);
+  if (venturesRes.error) throw venturesRes.error;
+  const ventures = venturesRes.data || [];
+  const nameOf = (id) => {
+    const m = roster.find((x) => x.user_id === id);
+    return m ? m.name : "A founder";
+  };
+
+  let milestones = [];
+  if (ventures.length) {
+    const { data, error } = await sb.from("business_milestones")
+      .select("*")
+      .in("business_id", ventures.map((v) => v.id))
+      .order("created_at", { ascending: true });
+    if (error) throw error;
+    milestones = data || [];
+  }
+  const msOf = (id) => milestones.filter((m) => m.business_id === id);
+
+  const stageOptions = VENTURE_STAGES
+    .map(([v, l]) => `<option value="${v}">${l}</option>`).join("");
+
+  const ventureCard = (v) => {
+    const mine = v.owner_id === currentUser.id;
+    const archived = v.status === "archived";
+    const ms = msOf(v.id);
+    const done = ms.filter((m) => m.completed_at).length;
+    const pct = ms.length ? Math.round((100 * done) / ms.length) : 0;
+    const msRows = ms.map((m) => `
+      <div class="board-row">
+        <span class="who"><strong>${esc(m.title)}</strong>
+          <small>${m.completed_at
+            ? "Done " + new Date(m.completed_at).toLocaleDateString("en-US",
+                { month: "short", day: "numeric", year: "numeric" })
+            : m.target_date ? "Target " + esc(m.target_date) : "Pending"}</small></span>
+        ${mine && !archived
+          ? (m.completed_at
+            ? `<span class="done-note">Done · +25</span>
+               <button class="chip" data-action="reopen-milestone" data-id="${m.id}">Reopen</button>`
+            : `<button class="btn small" data-action="complete-milestone" data-id="${m.id}">Complete · +25</button>
+               <button class="chip" data-action="delete-milestone" data-id="${m.id}">Delete</button>`)
+          : (m.completed_at ? `<span class="done-note">Done</span>` : "")}
+      </div>`).join("");
+    return `<article class="card venture-card${archived ? " archived" : ""}">
+      <div class="goal-head"><strong>${esc(v.name)}</strong>
+        <span class="tag${archived ? " dim" : " gold"}">${archived ? "Archived" : esc(stageLabel(v.status))}</span>
+        ${v.category ? `<span class="tag dim">${esc(v.category)}</span>` : ""}
+      </div>
+      <p class="note small">By ${esc(nameOf(v.owner_id))}${mine ? " (you)" : ""}${
+        v.website_url
+          ? ` · <a href="${esc(v.website_url)}" target="_blank" rel="noopener noreferrer">Visit site</a>`
+          : ""}</p>
+      ${v.description ? `<p class="note">${esc(v.description)}</p>` : ""}
+      <div class="progress-bar"><span style="width:${pct}%"></span></div>
+      <p class="note small">${done}/${ms.length} milestones${ms.length ? ` · ${pct}%` : ""}</p>
+      <div class="board" style="margin-top:8px">
+        ${msRows || `<p class="note small">No milestones yet${mine && !archived ? " — set the first target below." : "."}</p>`}
+      </div>
+      ${mine && !archived ? `
+      <form class="milestone-form" data-venture="${v.id}">
+        <input type="text" maxlength="160" required
+          placeholder="New milestone — e.g. First paying client"
+          aria-label="Milestone title">
+        <input type="date" aria-label="Target date (optional)">
+        <button class="btn small" type="submit">Add Milestone</button>
+      </form>
+      <div class="goal-actions">
+        <button class="chip" data-action="edit-venture" data-id="${v.id}">Edit Venture</button>
+        <button class="chip" data-action="archive-venture" data-id="${v.id}">Archive</button>
+      </div>` : ""}
+      ${mine && archived ? `
+      <div class="goal-actions">
+        <button class="chip" data-action="restore-venture" data-id="${v.id}">Restore</button>
+      </div>` : ""}
+    </article>`;
+  };
+
+  const active = ventures.filter((v) => v.status !== "archived");
+  const archived = ventures.filter((v) => v.status === "archived");
+
+  main.innerHTML = `
+    ${pageHead("The Compound · Business", "Business",
+      "Ventures, milestones, and practical accountability for building something real. Completing a milestone banks 25 points — once, server-scored.")}
+    <div class="grid">
+      <article class="card"><h3>Ventures on the Board</h3>
+        <div class="big">${active.length}</div>
+        <p class="note">Across the brotherhood. Yours: ${active.filter((v) => v.owner_id === currentUser.id).length}.</p></article>
+      <article class="card"><h3>Milestones Banked</h3>
+        <div class="big">${milestones.filter((m) => m.completed_at).length}</div>
+        <p class="note">25 League points each, permanent in the ledger.</p></article>
+    </div>
+    <div class="rule"></div>
+    <h3 class="section-title" id="venture-form-title">Start a Venture</h3>
+    <form id="venture-form" class="card form-card">
+      <input type="hidden" id="venture-id" value="">
+      <label for="venture-name">Venture name</label>
+      <input id="venture-name" type="text" maxlength="120" required
+        placeholder="e.g. Davis Media Group">
+      <label for="venture-desc">Description (optional)</label>
+      <textarea id="venture-desc" rows="2" maxlength="1000"
+        placeholder="What are you building, and for who?"></textarea>
+      <div class="form-grid">
+        <div><label for="venture-category">Category / industry (optional)</label>
+          <input id="venture-category" type="text" maxlength="80"
+            placeholder="e.g. Media, Real estate, Apparel"></div>
+        <div><label for="venture-stage">Stage</label>
+          <select id="venture-stage">${stageOptions}</select></div>
+        <div><label for="venture-website">Website (optional, https)</label>
+          <input id="venture-website" type="url" maxlength="300"
+            placeholder="https://…"></div>
+      </div>
+      <button class="btn" type="submit" id="venture-submit">Add Venture</button>
+      <button class="btn ghost" type="button" id="venture-cancel-edit"
+        style="display:none">Cancel Edit</button>
+      <p class="form-msg" id="venture-msg" role="status"></p>
+    </form>
+    <div class="rule"></div>
+    <h3 class="section-title">The Brotherhood Board</h3>
+    ${active.length
+      ? `<div class="stack">${active.map(ventureCard).join("")}</div>`
+      : `<div class="empty"><h3>No ventures yet</h3>
+         <p>Every empire in this room starts as a name on this board. Put yours up.</p></div>`}
+    ${archived.length ? `<div class="rule"></div>
+      <h3 class="section-title">Archived</h3>
+      <div class="stack">${archived.map(ventureCard).join("")}</div>` : ""}`;
+
+  const resetVentureForm = () => {
+    $("#venture-form").reset();
+    $("#venture-id").value = "";
+    $("#venture-form-title").textContent = "Start a Venture";
+    $("#venture-submit").textContent = "Add Venture";
+    $("#venture-cancel-edit").style.display = "none";
+    setMsg("venture-msg", "");
+  };
+  main._editVenture = (id) => {
+    const v = ventures.find((x) => x.id === id);
+    if (!v) return;
+    $("#venture-id").value = v.id;
+    $("#venture-name").value = v.name || "";
+    $("#venture-desc").value = v.description || "";
+    $("#venture-category").value = v.category || "";
+    $("#venture-stage").value =
+      VENTURE_STAGES.some(([k]) => k === v.status) ? v.status : "idea";
+    $("#venture-website").value = v.website_url || "";
+    $("#venture-form-title").textContent = "Edit Venture";
+    $("#venture-submit").textContent = "Save Changes";
+    $("#venture-cancel-edit").style.display = "";
+    $("#venture-form").scrollIntoView({ behavior: "smooth", block: "start" });
+    $("#venture-name").focus();
+  };
+  $("#venture-cancel-edit").addEventListener("click", resetVentureForm);
+
+  $("#venture-form").addEventListener("submit", async (e) => {
+    e.preventDefault(); busy(e.target, true); setMsg("venture-msg", "");
+    const website = $("#venture-website").value.trim();
+    if (website && !/^https:\/\//i.test(website)) {
+      busy(e.target, false);
+      setMsg("venture-msg", "Website must start with https://");
+      return;
+    }
+    const payload = {
+      name: $("#venture-name").value.trim(),
+      description: $("#venture-desc").value.trim() || null,
+      category: $("#venture-category").value.trim() || null,
+      status: $("#venture-stage").value,
+      website_url: website || null,
+      updated_at: new Date().toISOString(),
+    };
+    const editId = $("#venture-id").value;
+    const { error } = editId
+      ? await sb.from("business_projects").update(payload)
+          .eq("id", editId).eq("owner_id", currentUser.id)
+      : await sb.from("business_projects").insert({
+          ...payload, owner_id: currentUser.id, group_id: groupId(),
+          shared: true,
+        });
+    busy(e.target, false);
+    if (error) { setMsg("venture-msg", error.message); return; }
+    toast(editId ? "Venture updated." : "Venture on the board. Now build it.");
+    goTo("business");
+  });
+
+  main.querySelectorAll(".milestone-form").forEach((form) => {
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault(); busy(form, true);
+      const [titleInput, dateInput] = form.querySelectorAll("input");
+      const { error } = await sb.from("business_milestones").insert({
+        business_id: form.dataset.venture,
+        title: titleInput.value.trim(),
+        target_date: dateInput.value || null,
+      });
+      busy(form, false);
+      if (error) { toast(error.message, false); return; }
+      toast("Milestone set. 25 points when it falls.");
+      goTo("business");
+    });
+  });
+}
+
+/* ---------------- Live (Phase 4) ----------------
+   The stream runs on the platform; The Compound holds the
+   schedule, the RSVPs, and the screen. Embeds are built ONLY
+   from a host whitelist — arbitrary URLs are never iframed. */
+const LIVE_PLATFORMS = [
+  ["youtube", "YouTube"], ["twitch", "Twitch"], ["other", "Other"],
+];
+const platformLabel = (v) =>
+  (LIVE_PLATFORMS.find(([k]) => k === v) || [v, "Live"])[1];
+const LIVE_WINDOW_MS = 3 * 3600000;
+
+function isLiveNow(ev, now) {
+  const t = (now || Date.now());
+  const start = new Date(ev.starts_at).getTime();
+  const end = ev.ends_at ? new Date(ev.ends_at).getTime()
+    : start + LIVE_WINDOW_MS;
+  return ev.status === "scheduled" && t >= start && t < end;
+}
+function eventEnded(ev, now) {
+  const t = (now || Date.now());
+  const start = new Date(ev.starts_at).getTime();
+  const end = ev.ends_at ? new Date(ev.ends_at).getTime()
+    : start + LIVE_WINDOW_MS;
+  return t >= end;
+}
+function fmtEventTime(ts) {
+  return new Date(ts).toLocaleString("en-US", {
+    weekday: "short", month: "short", day: "numeric",
+    hour: "numeric", minute: "2-digit",
+  });
+}
+
+/* Parse a stream URL into an embeddable form.
+   Returns { platform, embedUrl } for whitelisted YouTube/Twitch
+   shapes, { platform: "other", url } for any other https URL
+   (link out only), or null for non-https / unparseable input.
+   parentHost is required by Twitch embeds. Pure — Node-tested. */
+function parseStreamUrl(raw, parentHost) {
+  let u;
+  try { u = new URL(String(raw || "").trim()); } catch (e) { return null; }
+  if (u.protocol !== "https:") return null;
+  const host = u.hostname.toLowerCase();
+  const seg = u.pathname.split("/").filter(Boolean);
+
+  if (host === "youtube.com" || host === "www.youtube.com" ||
+      host === "m.youtube.com") {
+    let id = null;
+    if (seg[0] === "watch") id = u.searchParams.get("v");
+    else if (["shorts", "live", "embed", "v"].includes(seg[0])) id = seg[1];
+    if (id && /^[\w-]{6,}$/.test(id)) {
+      return { platform: "youtube",
+        embedUrl: "https://www.youtube.com/embed/" + id };
+    }
+    return { platform: "other", url: u.href };
+  }
+  if (host === "youtu.be") {
+    const id = seg[0];
+    if (id && /^[\w-]{6,}$/.test(id)) {
+      return { platform: "youtube",
+        embedUrl: "https://www.youtube.com/embed/" + id };
+    }
+    return { platform: "other", url: u.href };
+  }
+  if (host === "twitch.tv" || host === "www.twitch.tv") {
+    const parent = encodeURIComponent(parentHost || "localhost");
+    if (seg[0] === "videos" && /^\d+$/.test(seg[1] || "")) {
+      return { platform: "twitch",
+        embedUrl: "https://player.twitch.tv/?video=" + seg[1] +
+          "&parent=" + parent };
+    }
+    if (seg.length === 1 && /^[\w]{3,}$/.test(seg[0]) &&
+        !["directory", "settings", "subscriptions", "wallet",
+          "drops", "inventory"].includes(seg[0].toLowerCase())) {
+      return { platform: "twitch",
+        embedUrl: "https://player.twitch.tv/?channel=" +
+          encodeURIComponent(seg[0]) + "&parent=" + parent };
+    }
+    return { platform: "other", url: u.href };
+  }
+  return { platform: "other", url: u.href };
+}
+
+function embedHTML(ev) {
+  const parsed = parseStreamUrl(ev.event_url, window.location.hostname);
+  if (parsed && parsed.embedUrl) {
+    return `<div class="embed-wrap">
+      <iframe src="${esc(parsed.embedUrl)}" title="${esc(ev.title)}"
+        allow="accelerometer; autoplay; encrypted-media; picture-in-picture"
+        allowfullscreen loading="lazy" referrerpolicy="strict-origin-when-cross-origin"></iframe>
+    </div>`;
+  }
+  if (ev.event_url) {
+    return `<a class="btn small" href="${esc(ev.event_url)}" target="_blank"
+      rel="noopener noreferrer">Watch on ${esc(platformLabel(ev.platform))}</a>`;
+  }
+  return `<p class="note small">No stream link posted yet — check back before showtime.</p>`;
+}
+
+async function renderLive(main) {
+  const [roster, eventsRes] = await Promise.all([
+    loadRoster(),
+    sb.from("live_events").select("*")
+      .eq("group_id", groupId())
+      .order("starts_at", { ascending: true })
+      .limit(100),
+  ]);
+  if (eventsRes.error) throw eventsRes.error;
+  const events = eventsRes.data || [];
+  const nameOf = (id) => {
+    const m = roster.find((x) => x.user_id === id);
+    return m ? m.name : "A founder";
+  };
+
+  let rsvps = [];
+  if (events.length) {
+    const { data, error } = await sb.from("live_event_attendees")
+      .select("*")
+      .in("event_id", events.map((e) => e.id));
+    if (error) throw error;
+    rsvps = data || [];
+  }
+  const rsvpsOf = (id) => rsvps.filter((r) => r.event_id === id);
+
+  const now = Date.now();
+  const upcoming = events.filter((e) =>
+    e.status === "scheduled" && !eventEnded(e, now));
+  const past = events.filter((e) =>
+    e.status === "cancelled" || eventEnded(e, now))
+    .sort((a, b) => new Date(b.starts_at) - new Date(a.starts_at));
+  const featured = upcoming.find((e) => isLiveNow(e, now)) || upcoming[0] || null;
+
+  const eventCard = (ev, isFeatured) => {
+    const mine = ev.host_id === currentUser.id;
+    const live = isLiveNow(ev, now);
+    const ended = eventEnded(ev, now);
+    const cancelled = ev.status === "cancelled";
+    const rows = rsvpsOf(ev.id);
+    const going = rows.filter((r) => r.rsvp === "going");
+    const declined = rows.filter((r) => r.rsvp === "declined");
+    const myRsvp = rows.find((r) => r.user_id === currentUser.id);
+    const canRsvp = !cancelled && !ended;
+    return `<article class="card live-card${live ? " live-now" : ""}">
+      <div class="goal-head"><strong>${esc(ev.title)}</strong>
+        ${live ? `<span class="tag live-tag">● Live Now</span>` : ""}
+        ${cancelled ? `<span class="tag dim">Cancelled</span>`
+          : ended ? `<span class="tag dim">Ended</span>`
+          : `<span class="tag gold">${esc(platformLabel(ev.platform))}</span>`}
+      </div>
+      <p class="note small">${fmtEventTime(ev.starts_at)} · Hosted by ${esc(nameOf(ev.host_id))}${mine ? " (you)" : ""}</p>
+      ${ev.description ? `<p class="note">${esc(ev.description)}</p>` : ""}
+      <p class="note small">${going.length} going${
+        going.length ? ": " + esc(going.map((r) => nameOf(r.user_id)).join(", ")) : ""}${
+        declined.length ? ` · Can't make it: ${esc(declined.map((r) => nameOf(r.user_id)).join(", "))}` : ""}</p>
+      ${isFeatured && !cancelled ? embedHTML(ev) : ""}
+      ${!isFeatured && !cancelled && ev.event_url ? `
+        <div data-embed-slot="${ev.id}"></div>
+        <div class="goal-actions">
+          <button class="chip" data-action="toggle-embed" data-id="${ev.id}">
+            ${ended ? "Watch Replay" : "Open Screen"}</button>
+        </div>` : ""}
+      <div class="goal-actions">
+        ${canRsvp ? `
+          <button class="btn small${myRsvp && myRsvp.rsvp === "going" ? "" : " ghost"}"
+            data-action="rsvp" data-id="${ev.id}" data-rsvp="going">
+            ${myRsvp && myRsvp.rsvp === "going" ? "You're In ✓" : "I'm Going"}</button>
+          <button class="chip${myRsvp && myRsvp.rsvp === "declined" ? " on" : ""}"
+            data-action="rsvp" data-id="${ev.id}" data-rsvp="declined">Can't Make It</button>` : ""}
+        ${mine && !cancelled && !ended ? `
+          <button class="chip" data-action="edit-live" data-id="${ev.id}">Edit</button>
+          <button class="chip" data-action="cancel-live" data-id="${ev.id}">Cancel Event</button>` : ""}
+      </div>
+    </article>`;
+  };
+
+  const platformOptions = LIVE_PLATFORMS
+    .map(([v, l]) => `<option value="${v}">${l}</option>`).join("");
+  const restUpcoming = upcoming.filter((e) => !featured || e.id !== featured.id);
+
+  main.innerHTML = `
+    ${pageHead("The Compound · Live", "Live",
+      "Scheduled sessions and watch parties. The stream runs on YouTube or Twitch — The Compound holds the schedule, the RSVPs, and the screen.")}
+    ${featured ? `
+      <h3 class="section-title">${isLiveNow(featured, now) ? "Live Now" : "Next Up"}</h3>
+      <div class="stack">${eventCard(featured, true)}</div>
+      <div class="rule"></div>` : ""}
+    <h3 class="section-title" id="live-form-title">Schedule a Live</h3>
+    <form id="live-form" class="card form-card">
+      <input type="hidden" id="live-id" value="">
+      <label for="live-title">Title</label>
+      <input id="live-title" type="text" maxlength="160" required
+        placeholder="e.g. Friday Night Watch Party">
+      <label for="live-desc">Description (optional)</label>
+      <textarea id="live-desc" rows="2" maxlength="1000"
+        placeholder="What's the occasion?"></textarea>
+      <div class="form-grid">
+        <div><label for="live-starts">Date & time</label>
+          <input id="live-starts" type="datetime-local" required></div>
+        <div><label for="live-platform">Platform</label>
+          <select id="live-platform">${platformOptions}</select></div>
+        <div><label for="live-url">Stream link (https)</label>
+          <input id="live-url" type="url" maxlength="500"
+            placeholder="https://youtube.com/watch?v=…"></div>
+      </div>
+      <p class="note small" style="margin-top:10px">YouTube and Twitch links play
+        right here in The Compound. Anything else becomes a watch link.</p>
+      <button class="btn" type="submit" id="live-submit">Schedule Live</button>
+      <button class="btn ghost" type="button" id="live-cancel-edit"
+        style="display:none">Cancel Edit</button>
+      <p class="form-msg" id="live-msg" role="status"></p>
+    </form>
+    <div class="rule"></div>
+    <h3 class="section-title">Upcoming</h3>
+    ${restUpcoming.length
+      ? `<div class="stack">${restUpcoming.map((e) => eventCard(e, false)).join("")}</div>`
+      : `<div class="empty"><h3>${featured ? "That's the whole slate" : "Nothing scheduled"}</h3>
+         <p>${featured
+           ? "One live on the calendar. Add another above."
+           : "No live sessions on the calendar. Schedule the first one above."}</p></div>`}
+    ${past.length ? `<div class="rule"></div>
+      <h3 class="section-title">Archive</h3>
+      <div class="stack">${past.slice(0, 20).map((e) => eventCard(e, false)).join("")}</div>` : ""}`;
+
+  const resetLiveForm = () => {
+    $("#live-form").reset();
+    $("#live-id").value = "";
+    $("#live-form-title").textContent = "Schedule a Live";
+    $("#live-submit").textContent = "Schedule Live";
+    $("#live-cancel-edit").style.display = "none";
+    setMsg("live-msg", "");
+  };
+  main._editLive = (id) => {
+    const ev = events.find((x) => x.id === id);
+    if (!ev) return;
+    $("#live-id").value = ev.id;
+    $("#live-title").value = ev.title || "";
+    $("#live-desc").value = ev.description || "";
+    const d = new Date(ev.starts_at);
+    const pad = (n) => String(n).padStart(2, "0");
+    $("#live-starts").value =
+      `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` +
+      `T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    $("#live-platform").value = ev.platform || "other";
+    $("#live-url").value = ev.event_url || "";
+    $("#live-form-title").textContent = "Edit Live Event";
+    $("#live-submit").textContent = "Save Changes";
+    $("#live-cancel-edit").style.display = "";
+    $("#live-form").scrollIntoView({ behavior: "smooth", block: "start" });
+    $("#live-title").focus();
+  };
+  main._toggleEmbed = (id, btn) => {
+    const ev = events.find((x) => x.id === id);
+    const slot = document.querySelector(`[data-embed-slot="${id}"]`);
+    if (!ev || !slot) return;
+    if (slot.innerHTML) {
+      slot.innerHTML = "";
+      btn.textContent = eventEnded(ev) ? "Watch Replay" : "Open Screen";
+    } else {
+      slot.innerHTML = embedHTML(ev);
+      btn.textContent = "Close Screen";
+    }
+  };
+  $("#live-cancel-edit").addEventListener("click", resetLiveForm);
+
+  $("#live-form").addEventListener("submit", async (e) => {
+    e.preventDefault(); busy(e.target, true); setMsg("live-msg", "");
+    const url = $("#live-url").value.trim();
+    if (url && !parseStreamUrl(url, window.location.hostname)) {
+      busy(e.target, false);
+      setMsg("live-msg", "Stream link must be a valid https:// URL.");
+      return;
+    }
+    const starts = new Date($("#live-starts").value);
+    if (isNaN(starts.getTime())) {
+      busy(e.target, false);
+      setMsg("live-msg", "Pick a valid date and time.");
+      return;
+    }
+    const editId = $("#live-id").value;
+    let error;
+    if (editId) {
+      ({ error } = await sb.from("live_events").update({
+        title: $("#live-title").value.trim(),
+        description: $("#live-desc").value.trim() || null,
+        starts_at: starts.toISOString(),
+        platform: $("#live-platform").value,
+        event_url: url || null,
+        updated_at: new Date().toISOString(),
+      }).eq("id", editId).eq("host_id", currentUser.id));
+    } else {
+      ({ error } = await sb.rpc("create_live_event", {
+        p_title: $("#live-title").value.trim(),
+        p_description: $("#live-desc").value.trim() || null,
+        p_starts_at: starts.toISOString(),
+        p_platform: $("#live-platform").value,
+        p_event_url: url || null,
+      }));
+    }
+    busy(e.target, false);
+    if (error) { setMsg("live-msg", error.message); return; }
+    toast(editId ? "Live event updated." : "Live scheduled. The brotherhood has been notified in the feed.");
+    goTo("live");
+  });
 }
 
 /* ---------------- The League ---------------- */
@@ -2594,6 +3168,90 @@ document.addEventListener("click", async (e) => {
       if (error) throw error;
       toast(answered ? "Marked answered. Amen." : "Prayer reopened.");
       goTo("faith");
+      return;
+    }
+
+    if (action === "complete-milestone") {
+      btn.disabled = true;
+      const { data, error } = await sb.rpc("complete_milestone",
+        { p_milestone_id: btn.dataset.id });
+      if (error) throw error;
+      toast(data.already ? (data.message || "Already completed.")
+        : `Milestone banked · +${data.points} points · ${data.done}/${data.total}`);
+      goTo("business");
+      return;
+    }
+
+    if (action === "reopen-milestone") {
+      btn.disabled = true;
+      const { error } = await sb.rpc("reopen_milestone",
+        { p_milestone_id: btn.dataset.id });
+      if (error) throw error;
+      toast("Milestone reopened. Banked points stay banked.");
+      goTo("business");
+      return;
+    }
+
+    if (action === "delete-milestone") {
+      btn.disabled = true;
+      const { error } = await sb.from("business_milestones")
+        .delete().eq("id", btn.dataset.id);
+      if (error) throw error;
+      toast("Milestone deleted.");
+      goTo("business");
+      return;
+    }
+
+    if (action === "edit-venture") {
+      const main = $("#main");
+      if (main && main._editVenture) main._editVenture(btn.dataset.id);
+      return;
+    }
+
+    if (action === "archive-venture" || action === "restore-venture") {
+      btn.disabled = true;
+      const { error } = await sb.from("business_projects")
+        .update({ status: action === "archive-venture" ? "archived" : "building",
+                  updated_at: new Date().toISOString() })
+        .eq("id", btn.dataset.id).eq("owner_id", currentUser.id);
+      if (error) throw error;
+      toast(action === "archive-venture" ? "Venture archived." : "Venture restored.");
+      goTo("business");
+      return;
+    }
+
+    if (action === "rsvp") {
+      btn.disabled = true;
+      const { error } = await sb.rpc("rsvp_live_event", {
+        p_event_id: btn.dataset.id, p_rsvp: btn.dataset.rsvp,
+      });
+      if (error) throw error;
+      toast(btn.dataset.rsvp === "going" ? "You're in. See you there." : "Noted — catch the next one.");
+      goTo("live");
+      return;
+    }
+
+    if (action === "edit-live") {
+      const main = $("#main");
+      if (main && main._editLive) main._editLive(btn.dataset.id);
+      return;
+    }
+
+    if (action === "cancel-live") {
+      if (!window.confirm("Cancel this live event?")) return;
+      btn.disabled = true;
+      const { error } = await sb.from("live_events")
+        .update({ status: "cancelled", updated_at: new Date().toISOString() })
+        .eq("id", btn.dataset.id).eq("host_id", currentUser.id);
+      if (error) throw error;
+      toast("Live event cancelled.");
+      goTo("live");
+      return;
+    }
+
+    if (action === "toggle-embed") {
+      const main = $("#main");
+      if (main && main._toggleEmbed) main._toggleEmbed(btn.dataset.id, btn);
       return;
     }
 
