@@ -1140,3 +1140,16 @@ on conflict (id) do nothing;
 -- twice (or use The Office UI when it lands) for the other
 -- two founders. Codes are one-time and expire in 14 days.
 -- ============================================================
+
+-- ------------------------------------------------------------
+-- 14. TABLE GRANTS (added 2026-12-16 after live test)
+-- RLS policies only filter rows; the authenticated role also
+-- needs base table privileges or every query is denied.
+-- anon gets nothing: The Compound is private/invite-only.
+-- ------------------------------------------------------------
+grant select, insert, update, delete on all tables in schema public to authenticated;
+grant usage, select on all sequences in schema public to authenticated;
+alter default privileges in schema public
+  grant select, insert, update, delete on tables to authenticated;
+alter default privileges in schema public
+  grant usage, select on sequences to authenticated;
