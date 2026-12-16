@@ -1,7 +1,7 @@
 # THE COMPOUND
 
 **Built From The Ground Up.** Roots. Ambition. Culture.
-Clayton County, Georgia — Est. 2026.
+More Than A Lifestyle. It's a Legacy — Est. 2026.
 
 A private digital headquarters for three lifelong friends: paper-trading
 competition, game-day predictions, goals and accountability, faith, music
@@ -43,6 +43,43 @@ This is an independent brand. No i2i Digital Solutions branding anywhere.
   scoring rules, a trigger giving each new member a profile and a $2,000
   virtual-cash portfolio, and atomic founding-claim / invite functions.
 
+## What Phase 2 includes
+
+- **Dashboard** — personalized welcome, points/rank, today's goals,
+  active streak, portfolio value (honest Phase 3 note until trading
+  opens), League standings mini-board, daily Scripture preview, and
+  the shared activity feed with comments and reactions (Respect /
+  Amen / Let's Go).
+- **The Grind** — create goals (category, frequency, target date,
+  accountability partner), progress tracking, group challenges any
+  founder can complete, streak tracking. Scoring is server-side:
+  daily 10, weekly 25, monthly/long-term/custom 25 once on
+  completion, seven-day streak bonus 50.
+- **Faith** — daily Scripture fetched live from the public-domain
+  World English Bible (bible-api.com; reference rotates daily, text
+  always from the source, honest unavailable state on failure),
+  mark-complete for 10 points once per day, private-by-default
+  journals/reflections/favorite verses/milestones, and prayer
+  intentions with shared toggle + answered tracking.
+- **The League** — championship board (all-time / weekly / monthly,
+  antique gold for #1), points by category, recent ledger,
+  achievements (Founding Member, First Rep, Seven Straight, Rooted,
+  Century Club), Hall of Fame honest empty state.
+- **Point integrity** (`supabase/phase2.sql`) — all awards go
+  through security-definer functions (`complete_goal`,
+  `complete_scripture`); clients cannot write `point_ledger`,
+  `activity_feed`, completions, or achievements directly.
+  Duplicate-proof via the ledger's unique source index plus
+  per-day/per-period completion guards. "Today" is
+  America/New_York.
+
+### Phase 2 setup
+
+Run `supabase/phase2.sql` once in the Supabase SQL Editor (or via
+the Management API) after `schema.sql`. Idempotent — safe to
+re-run. No new keys or config; deploy the updated frontend as
+usual (assets are cache-busted with `?v=2`).
+
 ## Setup (one time)
 
 1. **Create the Supabase project.** supabase.com → New project → name it
@@ -83,9 +120,9 @@ This is an independent brand. No i2i Digital Solutions branding anywhere.
 ## Roadmap
 
 - **Phase 1 — Foundation** *(this)*: brand, shell, auth, schema, RLS.
-- **Phase 2 — Core**: Dashboard feed/comments/reactions, The Grind goals
-  and streaks, Faith daily Scripture/journals/prayers, The League point
-  ledger and championship board.
+- **Phase 2 — Core** *(built)*: Dashboard feed/comments/reactions, The
+  Grind goals and streaks, Faith daily Scripture/journals/prayers, The
+  League point ledger and championship board.
 - **Phase 3 — Competition**: The Market paper trading on real prices,
   Game Day schedules and lock-at-start predictions scored 10/20/50.
 - **Phase 4 — Creative**: Release Radar, The Studio uploads/playback,

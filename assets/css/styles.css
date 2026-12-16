@@ -43,7 +43,7 @@ button{font-family:inherit;cursor:pointer}
 .logo-mark{width:44px;height:44px;flex:none;color:var(--ivory)}
 .logo-mark .accent{stroke:var(--gold)}
 .wordmark{font-family:var(--serif);font-weight:600;letter-spacing:.14em;font-size:1.02rem;line-height:1.15}
-.wordmark small{display:block;font-family:var(--condensed);font-weight:500;letter-spacing:.32em;font-size:.58rem;color:var(--stone);margin-top:3px}
+.wordmark small{display:block;font-family:var(--condensed);font-weight:500;letter-spacing:.16em;font-size:.54rem;line-height:1.5;color:var(--stone);margin-top:3px}
 .seal{width:148px;height:148px;color:var(--ivory)}
 .seal .accent{stroke:var(--gold)}
 .seal text{fill:var(--ivory);font-family:var(--condensed);letter-spacing:.28em}
@@ -178,3 +178,94 @@ input:focus{outline:none;border-color:var(--gold)}
   .bottomnav button.active{color:var(--ivory);background:rgba(107,38,56,.45)}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
+
+/* ============================================================
+   Phase 2 — Dashboard feed · The Grind · Faith · The League
+   ============================================================ */
+.grid.two{grid-template-columns:repeat(auto-fit,minmax(300px,1fr));margin-top:16px}
+.section-title{font-family:var(--serif);font-weight:600;font-size:1.45rem;margin-bottom:16px}
+.stack{display:flex;flex-direction:column;gap:14px}
+.btn.small{width:auto;margin-top:12px;padding:9px 16px;font-size:.74rem}
+.btn.ghost.small{margin-left:8px}
+.note.small{font-size:.82rem}
+.done-note{color:var(--gold);font-family:var(--condensed);letter-spacing:.14em;font-size:.74rem;text-transform:uppercase}
+.tag{display:inline-block;font-family:var(--condensed);letter-spacing:.16em;font-size:.62rem;text-transform:uppercase;color:var(--ivory);border:1px solid var(--line);border-radius:99px;padding:2px 9px}
+.tag.dim{color:var(--stone)}
+.tag.gold{color:var(--gold);border-color:rgba(184,154,112,.5)}
+.chip{background:none;border:1px solid var(--line);color:var(--stone);border-radius:99px;padding:6px 13px;font-family:var(--condensed);letter-spacing:.12em;font-size:.7rem;text-transform:uppercase;transition:color .15s,border-color .15s,background .15s}
+.chip:hover{color:var(--ivory);border-color:var(--gold)}
+.chip.on{color:var(--ivory);background:rgba(107,38,56,.55);border-color:var(--burgundy-bright)}
+.chip:disabled{opacity:.55;cursor:wait}
+.toast{position:fixed;left:50%;bottom:96px;transform:translate(-50%,16px);z-index:60;background:var(--graphite);border:1px solid rgba(184,154,112,.55);color:var(--ivory);border-radius:10px;padding:12px 20px;font-size:.92rem;opacity:0;pointer-events:none;transition:opacity .25s,transform .25s;max-width:min(92vw,480px);text-align:center;box-shadow:0 14px 40px rgba(0,0,0,.5)}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+.toast.error{border-color:rgba(224,138,151,.6)}
+
+/* forms */
+.form-card{margin-top:8px}
+.form-card textarea,.form-card select{width:100%;background:var(--midnight);border:1px solid var(--line);border-radius:9px;color:var(--ivory);padding:12px 13px;font-size:1rem;font-family:inherit}
+.form-card textarea:focus,.form-card select:focus{outline:none;border-color:var(--gold)}
+.form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:0 16px}
+.check-row{display:flex;align-items:center;gap:10px;text-transform:none;letter-spacing:0;font-size:.92rem;color:var(--ivory);margin-top:18px;cursor:pointer}
+.check-row input{width:auto;accent-color:var(--burgundy-bright)}
+
+/* board / standings */
+.board{display:flex;flex-direction:column}
+.board-row{display:flex;align-items:center;gap:14px;padding:11px 4px;border-bottom:1px solid var(--line-soft)}
+.board-row:last-child{border-bottom:none}
+.board-row .rank{font-family:var(--condensed);font-size:1.05rem;width:26px;text-align:center;color:var(--stone)}
+.board-row .who{flex:1;min-width:0}
+.board-row .who small{display:block;color:var(--stone);font-size:.8rem}
+.board-row .pts{font-family:var(--condensed);font-size:1.05rem;letter-spacing:.04em}
+.board-row.first .rank,.board-row.first .pts{color:var(--gold)}
+.board-row.first .who{color:var(--gold)}
+.board-row.me{background:rgba(107,38,56,.18);border-radius:8px;padding-left:10px;padding-right:10px}
+.board-row.big-row{padding:16px 10px}
+.board-row.big-row .who{font-family:var(--serif);font-size:1.15rem}
+.board-row.big-row .pts{font-size:1.35rem}
+.championship{border-color:rgba(184,154,112,.4);background:linear-gradient(180deg,rgba(107,38,56,.16),var(--graphite-2) 55%)}
+.period-row{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
+
+/* goals */
+.goal-row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:10px 0;border-bottom:1px solid var(--line-soft)}
+.goal-row:last-child{border-bottom:none}
+.goal-row .btn.small{margin-top:0}
+.goal-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px}
+.goal-head strong{font-family:var(--serif);font-size:1.12rem;font-weight:600}
+.goal-card .note{margin-top:4px}
+.goal-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:14px}
+.goal-actions .btn.small{margin-top:0}
+.progress-row{display:flex;align-items:center;gap:12px;margin-top:14px}
+.progress-row input[type=range]{flex:1;accent-color:var(--burgundy-bright);padding:0;border:none;background:none}
+.progress-val{font-family:var(--condensed);color:var(--gold);width:44px;text-align:right}
+.progress-bar{height:6px;background:var(--midnight);border:1px solid var(--line-soft);border-radius:99px;margin-top:14px;overflow:hidden}
+.progress-bar span{display:block;height:100%;background:var(--burgundy-bright)}
+
+/* feed */
+.feed{display:flex;flex-direction:column;gap:14px}
+.feed-head{display:flex;justify-content:space-between;gap:14px;align-items:baseline}
+.feed-head strong{font-weight:600}
+.feed-head time,.comment time{color:var(--stone);font-size:.8rem;white-space:nowrap}
+.feed-item .note{margin-top:4px}
+.feed-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+.comments{margin-top:14px;border-top:1px solid var(--line-soft);padding-top:12px;display:flex;flex-direction:column;gap:10px}
+.comment{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;font-size:.94rem}
+.comment strong{color:var(--gold);font-weight:600}
+.comment-form{display:flex;gap:10px}
+.comment-form input{flex:1}
+.comment-form .btn.small{margin-top:0}
+
+/* scripture + faith (warmer, quieter) */
+.scripture-card{background:linear-gradient(180deg,rgba(184,154,112,.10),var(--graphite-2) 60%);border-color:rgba(184,154,112,.35)}
+.verse{font-family:var(--serif);font-size:1.28rem;line-height:1.5;font-weight:500;margin:14px 0 10px;color:var(--ivory)}
+.verse-ref{font-family:var(--condensed);letter-spacing:.2em;font-size:.7rem;text-transform:uppercase;color:var(--gold)}
+.scripture-card .done-note{display:block;margin-top:14px}
+.faith-wrap .card{background:linear-gradient(180deg,rgba(245,241,233,.045),var(--graphite-2) 55%)}
+.faith-wrap .section-title{font-weight:500}
+.entry-body{white-space:pre-wrap;margin-top:6px;color:var(--ivory)}
+.faith-entry.answered{border-color:rgba(184,154,112,.5)}
+
+/* achievements */
+.achievement.locked{opacity:.62}
+.achievement.earned{border-color:rgba(184,154,112,.55)}
+.achievement.earned h3{color:var(--gold)}
+.achievement .note{margin-top:8px}
