@@ -314,3 +314,7 @@ article.card textarea:focus{outline:none;border-color:var(--gold)}
 .pick-scores label{margin-top:0}
 .pick-scores .btn.small{margin-top:0}
 .game-card .done-note{display:block;margin-top:12px}
+
+/* ---------- Phase 3b: portfolio graph + stocks to watch ---------- */
+.portfolio-chart{width:100%;height:200px;display:block}
+.sparkline{width:100%;height:48px;display:block;margin:8px 0 4px}

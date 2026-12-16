@@ -513,6 +513,10 @@ async function renderDashboard(main) {
     .map((q) => q.asOf).filter(Boolean).sort();
   const quotesAsOf = quoteAges.length ? quoteAges[quoteAges.length - 1] : null;
 
+  const dashSnapshots = await loadSnapshots(60);
+  const dashSpark = sparklineSVG(
+    portfolioPoints(portfolioRes.data, dashSnapshots));
+
   const { data: upcomingGames } = await sb.from("sporting_events")
     .select("*, leagues(name)")
     .eq("status", "scheduled")
@@ -576,6 +580,7 @@ async function renderDashboard(main) {
             ? ` · ${dashSummary.unpriced} holding(s) unpriced` : ""}${quotesAsOf
             ? ` · quotes as of ${new Date(quotesAsOf).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`
             : ""}</p>
+        ${dashSpark}
         <button class="btn ghost small" data-action="goto" data-target="market">Open The Market</button></article>
     </div>
     <div class="grid two">
@@ -1072,6 +1077,12 @@ function normalizeQuote(symbol, d) {
     change: d.change != null ? Number(d.change) : null,
     changePercent: d.percent_change != null ? Number(d.percent_change) : null,
     previousClose: d.previous_close != null ? Number(d.previous_close) : null,
+    fiftyTwoWeek: d.fifty_two_week ? {
+      low: Number(d.fifty_two_week.low) || null,
+      high: Number(d.fifty_two_week.high) || null,
+    } : null,
+    volume: d.volume != null ? Number(d.volume) : null,
+    averageVolume: d.average_volume != null ? Number(d.average_volume) : null,
     asOf: ts ? new Date(ts).toISOString() : null,
     provider: "Twelve Data",
   };
@@ -1217,6 +1228,250 @@ function portfolioSummary(portfolio, holdings, quotes) {
   };
 }
 
+/* ---------------- Phase 3b: portfolio graph + Stocks to Watch ----
+   Snapshots record at most once an hour (server-throttled) when
+   The Market loads with quotes, and right after a trade. The
+   daily watch scan is ONE Twelve Data batch request for a fixed
+   large-cap universe, cached per group per day in
+   market_watch_daily so all three founders share it and the
+   free tier (~8 credits/minute) is spent once, not per person.
+   Ranking uses only fields the quote response actually returns
+   (percent_change, fifty_two_week low/high, volume vs
+   average_volume — verified against the live API shape);
+   missing fields simply contribute nothing. This is a movers
+   list for research/paper trading, NOT financial advice. */
+const WATCH_UNIVERSE = [
+  "AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "JPM", "COST",
+]; // 8 symbols = the free tier's 8 credits/minute; a 12-symbol batch
+   // was verified live to 429. V/BRK.B dropped for the same reason.
+
+async function recordSnapshot(summary, force) {
+  try {
+    await sb.rpc("record_portfolio_snapshot", {
+      p_total: Math.round(summary.total * 100) / 100,
+      p_cash: Math.round(summary.cash * 100) / 100,
+      p_holdings: Math.round(summary.holdingsValue * 100) / 100,
+      p_force: !!force,
+    });
+  } catch (e) { /* graph is best-effort; never block the page */ }
+}
+async function loadSnapshots(limit) {
+  try {
+    const { data, error } = await sb.from("portfolio_snapshots")
+      .select("*").eq("user_id", currentUser.id)
+      .order("captured_at", { ascending: false }).limit(limit || 120);
+    if (error) return [];
+    return (data || []).reverse();
+  } catch (e) { return []; }
+}
+function portfolioPoints(portfolio, snapshots) {
+  const start = portfolio ? Number(portfolio.starting_capital) : 2000;
+  const points = [{
+    at: portfolio && portfolio.created_at
+      ? portfolio.created_at : new Date().toISOString(),
+    total: start, seed: true,
+  }];
+  (snapshots || []).forEach((row) => {
+    points.push({ at: row.captured_at, total: Number(row.total_value) });
+  });
+  return points;
+}
+function fmtDay(iso) {
+  return new Date(iso).toLocaleDateString("en-US",
+    { month: "short", day: "numeric" });
+}
+function portfolioChartSVG(points, summary) {
+  if (!points || points.length < 2) {
+    return `<p class="note">Your graph builds as snapshots record — check
+      back after trades and market days. First snapshot lands when The
+      Market loads with quotes.</p>`;
+  }
+  const w = 640, h = 200, padX = 10, padTop = 14, padBot = 14;
+  const totals = points.map((pt) => pt.total);
+  let min = Math.min(...totals), max = Math.max(...totals);
+  if (max - min < 1) { max += 0.5; min -= 0.5; }
+  const span = max - min;
+  const step = (w - padX * 2) / Math.max(points.length - 1, 1);
+  const xy = points.map((pt, i) => [
+    padX + i * step,
+    padTop + (1 - (pt.total - min) / span) * (h - padTop - padBot),
+  ]);
+  const line = xy.map(([x, y]) => x.toFixed(1) + "," + y.toFixed(1)).join(" ");
+  const area = `${padX},${h - padBot} ${line} ${w - padX},${h - padBot}`;
+  const up = totals[totals.length - 1] >= totals[0];
+  const stroke = up ? "#93c47d" : "#e08a97";
+  const first = points[0], last = points[points.length - 1];
+  const changePct = first.total
+    ? (last.total / first.total - 1) * 100 : 0;
+  return `<svg class="portfolio-chart" viewBox="0 0 ${w} ${h}"
+      preserveAspectRatio="none" role="img"
+      aria-label="Portfolio value over time">
+    <polygon points="${area}" fill="rgba(107,38,56,.45)"/>
+    <polyline points="${line}" fill="none" stroke="${stroke}"
+      stroke-width="2.5" stroke-linejoin="round"/>
+    <circle cx="${xy[xy.length - 1][0].toFixed(1)}"
+      cy="${xy[xy.length - 1][1].toFixed(1)}" r="4" fill="#B89A70"/>
+  </svg>
+  <div class="chart-meta">
+    <span>${fmtDay(first.at)} · ${fmtMoney(first.total)} start</span>
+    <span class="${gainClass(changePct)}">${fmtPct(changePct)}</span>
+    <span>${fmtDay(last.at)} · ${fmtMoney(last.total)}</span>
+  </div>
+  <p class="note small">Snapshots record when The Market loads with
+    quotes (max one an hour) and after trades. Current value
+    ${fmtMoney(summary.total)} · ${fmtPct(summary.returnPercent)} vs
+    ${fmtMoney(summary.start)} start.</p>`;
+}
+function sparklineSVG(points) {
+  if (!points || points.length < 2) return "";
+  const w = 260, h = 48, pad = 3;
+  const totals = points.map((pt) => pt.total);
+  let min = Math.min(...totals), max = Math.max(...totals);
+  if (max - min < 1) { max += 0.5; min -= 0.5; }
+  const step = (w - pad * 2) / Math.max(points.length - 1, 1);
+  const coords = points.map((pt, i) =>
+    (pad + i * step).toFixed(1) + "," +
+    (pad + (1 - (pt.total - min) / (max - min)) * (h - pad * 2)).toFixed(1)
+  ).join(" ");
+  const up = totals[totals.length - 1] >= totals[0];
+  return `<svg class="sparkline" viewBox="0 0 ${w} ${h}"
+    preserveAspectRatio="none" role="img"
+    aria-label="Portfolio value trend">
+    <polyline points="${coords}" fill="none"
+      stroke="${up ? "#93c47d" : "#e08a97"}" stroke-width="2"
+      stroke-linejoin="round"/></svg>`;
+}
+
+function scoreWatchQuote(q) {
+  // Transparent, data-only score. Every input is a real field
+  // from the Twelve Data quote response; absent fields add 0.
+  let score = 0;
+  const reasons = [];
+  if (q.changePercent != null && isFinite(q.changePercent)) {
+    const clamped = Math.max(-10, Math.min(10, q.changePercent));
+    score += clamped;
+    reasons.push(`${fmtPct(q.changePercent)} today`);
+  }
+  const wk = q.fiftyTwoWeek;
+  if (wk && wk.low && wk.high && wk.high > wk.low) {
+    const pos = Math.max(0, Math.min(1, (q.price - wk.low) / (wk.high - wk.low)));
+    score += pos * 2;
+    if (pos >= 0.9) reasons.push("near 52-week high");
+    else if (pos <= 0.1) reasons.push("near 52-week low");
+    else reasons.push(`${Math.round(pos * 100)}% up its 52-week range`);
+  }
+  if (q.volume && q.averageVolume) {
+    const ratio = q.volume / q.averageVolume;
+    score += Math.min(ratio, 3) * 0.5;
+    if (ratio >= 1.5) reasons.push(`${ratio.toFixed(1)}x average volume`);
+  }
+  return { score: Math.round(score * 100) / 100, reason: reasons.join(" · ") };
+}
+async function loadStocksToWatch() {
+  // Returns {rows, scanDate, stale, error} — rows are the top 5.
+  const today = todayET();
+  try {
+    const { data: cached, error } = await sb.from("market_watch_daily")
+      .select("*").eq("group_id", groupId())
+      .order("scan_date", { ascending: false })
+      .order("score", { ascending: false }).limit(24);
+    if (error) throw error;
+    const rows = cached || [];
+    const todays = rows.filter((r) => r.scan_date === today);
+    if (todays.length) {
+      return { rows: todays.slice(0, 5), scanDate: today, stale: false };
+    }
+    if (!marketConnected) {
+      const lastDate = rows.length ? rows[0].scan_date : null;
+      return {
+        rows: lastDate ? rows.filter((r) => r.scan_date === lastDate).slice(0, 5) : [],
+        scanDate: lastDate, stale: true,
+        error: "Market data is not connected yet.",
+      };
+    }
+    // One batch request for the whole universe — the only scan
+    // spend of the day; the result is cached for the group.
+    const data = await tdFetch("quote?symbol=" +
+      WATCH_UNIVERSE.map(encodeURIComponent).join(","));
+    const scored = [];
+    WATCH_UNIVERSE.forEach((symbol) => {
+      const raw = WATCH_UNIVERSE.length === 1 ? data : data[symbol];
+      if (!raw || raw.status === "error") return;
+      const q = normalizeQuote(symbol, raw);
+      if (!q) return;
+      const { score, reason } = scoreWatchQuote(q);
+      scored.push({ ...q, score, reason });
+    });
+    if (!scored.length) throw new Error("Scan returned no usable quotes");
+    scored.sort((a, b) => b.score - a.score);
+    const top = scored.slice(0, 5);
+    try {
+      await sb.rpc("upsert_market_watch", {
+        p_rows: top.map((q) => ({
+          symbol: q.symbol, company_name: q.name, price: q.price,
+          change_percent: q.changePercent, score: q.score,
+          reason: q.reason, provider: q.provider, as_of: q.asOf,
+        })),
+      });
+    } catch (e) { /* scan still shows; caching is best-effort */ }
+    top.forEach(cacheQuote);
+    return {
+      rows: top.map((q) => ({
+        symbol: q.symbol, company_name: q.name, price: q.price,
+        change_percent: q.changePercent, score: q.score,
+        reason: q.reason, as_of: q.asOf,
+      })),
+      scanDate: today, stale: false,
+    };
+  } catch (e) {
+    // Honest fallback: last cached scan if one exists.
+    try {
+      const { data } = await sb.from("market_watch_daily").select("*")
+        .eq("group_id", groupId())
+        .order("scan_date", { ascending: false })
+        .order("score", { ascending: false }).limit(5);
+      if (data && data.length) {
+        const lastDate = data[0].scan_date;
+        return {
+          rows: data.filter((r) => r.scan_date === lastDate),
+          scanDate: lastDate, stale: true, error: e.message,
+        };
+      }
+    } catch (e2) { /* fall through */ }
+    return { rows: [], scanDate: null, stale: true, error: e.message };
+  }
+}
+function stocksToWatchHTML(watch) {
+  const head = `<h3 class="section-title">Stocks to Watch</h3>
+    <p class="note" style="margin:-6px 0 14px">Today's movers from a
+      fixed large-cap universe, ranked by a transparent score from real
+      quote data (day move, 52-week range position, volume). For
+      research and paper trading only — <strong>not financial advice</strong>,
+      no returns promised. Paper trading only, no real money, ever.</p>`;
+  if (!watch.rows.length) {
+    return head + `<div class="empty"><h3>Scan unavailable</h3>
+      <p>${esc(watch.error || "Today's scan could not be pulled.")}
+      No picks are shown rather than invented ones — check back later.</p></div>`;
+  }
+  const rows = watch.rows.map((r, i) => `
+    <div class="board-row${i === 0 ? " first" : ""}">
+      <span class="rank">${i + 1}</span>
+      <span class="who"><strong>${esc(r.symbol)}</strong>
+        ${r.company_name ? `<small>${esc(r.company_name)}</small>` : ""}
+        <small>${esc(r.reason || "")}</small></span>
+      <span class="pts">${fmtPrice(r.price)}
+        ${r.change_percent != null
+          ? `<small class="${gainClass(r.change_percent)}">${fmtPct(r.change_percent)}</small>` : ""}</span>
+      <button class="chip" data-action="quote-symbol" data-symbol="${esc(r.symbol)}">Quote</button>
+      <button class="chip" data-action="watch-add-symbol" data-symbol="${esc(r.symbol)}">+ Watchlist</button>
+    </div>`).join("");
+  return head + `<article class="card"><div class="board">${rows}</div>
+    <p class="note small">${watch.stale
+      ? `Last completed scan · ${esc(watch.scanDate || "")} · today's scan unavailable${watch.error ? " (" + esc(watch.error) + ")" : ""}`
+      : `Scanned today · shared with the brotherhood · delayed Twelve Data quotes`}
+    </p></article>`;
+}
+
 async function renderMarket(main) {
   const [roster, bundle, txnRes, watchRes, researchRes] = await Promise.all([
     loadRoster(),
@@ -1263,6 +1518,18 @@ async function renderMarket(main) {
     quotes = { ...quotes, ...fresh };
   }
   const summary = portfolioSummary(portfolio, holdings, quotes);
+
+  // Phase 3b: record a throttled snapshot when we have quotes
+  // (or no holdings to price), then load graph + daily scan.
+  const haveFreshQuotes = Object.values(quotes).some((q) => !q.cached);
+  if (haveFreshQuotes || !holdings.length) {
+    recordSnapshot(summary, false);
+  }
+  const [snapshots, stocksWatch] = await Promise.all([
+    loadSnapshots(120),
+    loadStocksToWatch(),
+  ]);
+  const graphPoints = portfolioPoints(portfolio, snapshots);
 
   // Group comparison by % return (names + totals only).
   let comparison = null;
@@ -1363,6 +1630,9 @@ async function renderMarket(main) {
         <p class="note">${holdings.length} position${holdings.length === 1 ? "" : "s"} at latest known quotes.</p></article>
     </div>
     <div class="rule"></div>
+    <h3 class="section-title">Your Investments</h3>
+    <article class="card">${portfolioChartSVG(graphPoints, summary)}</article>
+    <div class="rule"></div>
     <h3 class="section-title">Quote & Trade</h3>
     <form id="quote-form" class="card form-card">
       <label for="quote-symbol">Symbol</label>
@@ -1386,6 +1656,8 @@ async function renderMarket(main) {
         </div>
         <p class="note small">Ranked by % return. Holdings stay private — only totals show.</p></article>
     </div>
+    <div class="rule"></div>
+    ${stocksToWatchHTML(stocksWatch)}
     <div class="rule"></div>
     <h3 class="section-title">Watchlist</h3>
     <article class="card">
@@ -2009,6 +2281,15 @@ document.addEventListener("click", async (e) => {
       toast(data.already ? data.message
         : `${side === "buy" ? "Bought" : "Sold"} ${Number(data.shares)} ` +
           `${data.symbol} · cash ${fmtMoney(data.cash_balance)}`);
+      // Graph point right after the trade (forced past throttle),
+      // valued from cached quotes — no extra market-data spend.
+      try {
+        const bundle = await loadPortfolioBundle();
+        const cached = await loadCachedQuotes(
+          bundle.holdings.map((h) => h.symbol));
+        await recordSnapshot(
+          portfolioSummary(bundle.portfolio, bundle.holdings, cached), true);
+      } catch (e) { /* best-effort */ }
       goTo("market");
       return;
     }

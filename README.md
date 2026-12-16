@@ -150,6 +150,42 @@ Checked 2026-12-16 from the browser's perspective:
   ESPN client-side); the RPC validates lock/final state and
   awards exactly once.
 
+### Phase 3b — portfolio graph + Stocks to Watch
+
+- **Your Investments graph** (The Market) — SVG line/area chart
+  of total portfolio value over time, seeded with the $2,000
+  starting point at account creation, with start/current dates,
+  values, and % change. Snapshots (`portfolio_snapshots`,
+  private to the owner) record automatically when The Market
+  loads with quotes — server-throttled to one per hour — and
+  right after a trade completes. Until the first snapshot
+  lands, an honest empty state explains the graph is building.
+  The Dashboard portfolio card carries a mini sparkline from
+  the same snapshots.
+- **Stocks to Watch** (The Market) — today's top 5 movers from
+  a fixed 8-symbol large-cap universe (AAPL, MSFT, NVDA, AMZN,
+  GOOGL, META, JPM, COST — sized to the free tier's 8 credits/minute;
+  a 12-symbol batch was verified live to 429 — V stood in for
+  BRK.B, whose dot symbol is unreliable on the free tier),
+  ranked by a transparent score built only from real Twelve
+  Data quote fields: day % change, position in the 52-week
+  range, and volume vs average volume. Each row shows price,
+  day change, the data-derived reason, and Quote / + Watchlist
+  actions. **This is a research list for paper trading, not
+  financial advice; no returns are promised.**
+- **Rate-limit design** — the scan is ONE batch quote request
+  per group per day (America/New_York). The first founder to
+  open The Market runs it; the result is cached in
+  `market_watch_daily` via RPC (first-writer-wins) and shared
+  by all three, so the free tier's ~8 credits/minute is spent
+  once daily for the scan, not per person. If the scan fails
+  or market data is disconnected, the last cached scan shows
+  with its date, or an honest unavailable state — never
+  invented picks.
+- **Setup** — run `supabase/phase3b.sql` once after
+  `phase3.sql` (idempotent), then deploy the frontend
+  (assets cache-busted with `?v=6`).
+
 ### Phase 3 setup
 
 1. Run `supabase/phase3.sql` once (SQL Editor or Management
