@@ -18,5 +18,5 @@ window.COMPOUND_CONFIG = {
   // Market shows an honest "market data not connected" state —
   // prices are never fabricated. This key is frontend-visible by
   // design of the free tier; it only reads public market data.
-  TWELVE_DATA_API_KEY: "",
+  TWELVE_DATA_API_KEY: "5d67961116d54840b7d6bcd1aed1dd49",
 };
