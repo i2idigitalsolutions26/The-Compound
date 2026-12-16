@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>THE COMPOUND — Built From The Ground Up</title>
+<meta name="description" content="The Compound. A private headquarters for three lifelong friends from Clayton County, Georgia. Roots. Ambition. Culture. Est. 2026.">
+<meta name="theme-color" content="#111111">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600&family=Oswald:wght@500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/css/styles.css">
+<!-- Supabase JS client (frontend-safe; RLS protects the data) -->
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="assets/js/config.js"></script>
+</head>
+<body>
+
+<!-- ======== SVG brand marks (single-color capable) ========
+     TC monogram: an architectural T whose stem is three vertical
+     structural columns (the three founders), embraced by an open C. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="tc-mark" viewBox="0 0 100 100">
+      <!-- open C -->
+      <path d="M78 26 A34 34 0 1 0 78 74" fill="none" stroke="currentColor" stroke-width="7"/>
+      <!-- T crossbar -->
+      <path d="M30 24 H70" fill="none" stroke="currentColor" stroke-width="7"/>
+      <!-- three structural columns = three founders -->
+      <path d="M42 24 V76" fill="none" stroke="currentColor" stroke-width="6"/>
+      <path class="accent" d="M50 24 V76" fill="none" stroke="currentColor" stroke-width="6"/>
+      <path d="M58 24 V76" fill="none" stroke="currentColor" stroke-width="6"/>
+      <!-- foundation line -->
+      <path d="M34 84 H66" fill="none" stroke="currentColor" stroke-width="4"/>
+    </symbol>
+    <symbol id="tc-seal" viewBox="0 0 200 200">
+      <circle cx="100" cy="100" r="96" fill="none" stroke="currentColor" stroke-width="2"/>
+      <circle class="accent" cx="100" cy="100" r="88" fill="none" stroke="currentColor" stroke-width="1"/>
+      <circle cx="100" cy="100" r="62" fill="none" stroke="currentColor" stroke-width="1"/>
+      <path id="seal-top" d="M100,100 m-75,0 a75,75 0 1,1 150,0 a75,75 0 1,1 -150,0" fill="none"/>
+      <text font-size="13.5"><textPath href="#seal-top" startOffset="2%">THE COMPOUND · CLAYTON COUNTY, GA · EST. 2026 ·</textPath></text>
+      <use href="#tc-mark" x="62" y="56" width="76" height="76"/>
+      <text x="100" y="152" text-anchor="middle" font-size="10.5">BUILT FROM THE GROUND UP</text>
+    </symbol>
+  </defs>
+</svg>
+
+<!-- ================= ENTRY / AUTH ================= -->
+<section id="entry" class="entry">
+  <svg class="seal" aria-label="The Compound heritage seal"><use href="#tc-seal"/></svg>
+  <h1>THE COMPOUND</h1>
+  <div class="slogan">BUILT FROM THE GROUND UP</div>
+  <div class="origin">ROOTS · AMBITION · CULTURE — CLAYTON COUNTY, GEORGIA</div>
+
+  <!-- Shown only while config.js still has placeholder values -->
+  <div id="setup-card" class="entry-card hidden">
+    <h2>Backend not connected yet</h2>
+    <p class="lede">The Compound is built and ready — it just needs its Supabase project connected before anyone can claim a founding spot. No fake logins here.</p>
+    <ol class="setup-steps">
+      <li>Create a Supabase project named <strong>the-compound</strong> (separate from any other business).</li>
+      <li>Open the SQL Editor and run <code>supabase/schema.sql</code> from this folder.</li>
+      <li>Paste the project URL and anon key into <code>assets/js/config.js</code>.</li>
+      <li>Redeploy — then the first signup claims founding admin.</li>
+    </ol>
+    <p class="lede" style="margin-top:14px">Full walkthrough in <code>README.md</code>.</p>
+  </div>
+
+  <!-- Auth card -->
+  <div id="auth-card" class="entry-card hidden">
+    <div class="tabs" role="tablist">
+      <button data-tab="login" class="active">Sign In</button>
+      <button data-tab="claim">Claim Founding Spot</button>
+      <button data-tab="invite">Invite Code</button>
+    </div>
+
+    <form id="form-login">
+      <h2>Welcome back</h2>
+      <p class="lede">Members only. Different paths, one Compound.</p>
+      <label for="login-email">Email</label>
+      <input id="login-email" type="email" autocomplete="email" required>
+      <label for="login-password">Password</label>
+      <input id="login-password" type="password" autocomplete="current-password" required>
+      <button class="btn" type="submit">Enter The Compound</button>
+      <button class="btn ghost" type="button" id="forgot-btn">Forgot password</button>
+      <p class="form-msg" id="login-msg" role="status"></p>
+    </form>
+
+    <form id="form-claim" class="hidden">
+      <h2>Claim the founding spot</h2>
+      <p class="lede">The first member in becomes founding admin and generates invite codes for the other two founders. Starts with $2,000 in virtual trading capital.</p>
+      <label for="claim-name">Your name</label>
+      <input id="claim-name" type="text" autocomplete="name" required>
+      <label for="claim-email">Email</label>
+      <input id="claim-email" type="email" autocomplete="email" required>
+      <label for="claim-password">Password</label>
+      <input id="claim-password" type="password" autocomplete="new-password" minlength="8" required>
+      <button class="btn" type="submit">Claim Founding Admin</button>
+      <p class="form-msg" id="claim-msg" role="status"></p>
+    </form>
+
+    <form id="form-invite" class="hidden">
+      <h2>Join with an invite code</h2>
+      <p class="lede">Founding members only — enter the one-time code you were sent.</p>
+      <label for="invite-name">Your name</label>
+      <input id="invite-name" type="text" autocomplete="name" required>
+      <label for="invite-email">Email</label>
+      <input id="invite-email" type="email" autocomplete="email" required>
+      <label for="invite-password">Password</label>
+      <input id="invite-password" type="password" autocomplete="new-password" minlength="8" required>
+      <label for="invite-code">Invite code</label>
+      <input id="invite-code" type="text" autocomplete="off" autocapitalize="characters" required>
+      <button class="btn" type="submit">Join The Compound</button>
+      <p class="form-msg" id="invite-msg" role="status"></p>
+    </form>
+  </div>
+
+  <!-- Signed in but not yet a group member (e.g. email confirmed after signup) -->
+  <div id="join-card" class="entry-card hidden">
+    <h2>One step left</h2>
+    <p class="lede">You’re signed in, but not yet a member of The Compound. Claim the founding spot (first member only) or redeem your invite code.</p>
+    <button class="btn" id="join-claim-btn" type="button">Claim Founding Admin</button>
+    <label for="join-code">Or enter invite code</label>
+    <input id="join-code" type="text" autocomplete="off" autocapitalize="characters">
+    <button class="btn ghost" id="join-redeem-btn" type="button">Redeem Invite Code</button>
+    <button class="btn ghost" id="join-signout-btn" type="button">Sign Out</button>
+    <p class="form-msg" id="join-msg" role="status"></p>
+  </div>
+
+  <p class="fineprint">Private and invitation-based. Paper trading only — no real money, ever.</p>
+</section>
+
+<!-- ================= APP SHELL ================= -->
+<div id="shell" class="shell hidden">
+  <header class="topbar">
+    <div class="logo-lockup">
+      <svg class="logo-mark" aria-hidden="true"><use href="#tc-mark"/></svg>
+      <div class="wordmark">THE COMPOUND<small>CLAYTON COUNTY, GA</small></div>
+    </div>
+    <button class="signout" data-signout>Sign Out</button>
+  </header>
+
+  <aside class="sidebar">
+    <div class="logo-lockup">
+      <svg class="logo-mark" aria-hidden="true"><use href="#tc-mark"/></svg>
+      <div class="wordmark">THE COMPOUND<small>EST. 2026 · CLAYTON COUNTY, GA</small></div>
+    </div>
+    <nav class="nav" id="side-nav" aria-label="Primary"></nav>
+    <div class="sidebar-foot">
+      <div class="member-chip">
+        <div class="name" id="member-name">—</div>
+        <div class="role" id="member-role">Member</div>
+      </div>
+      <button class="signout" data-signout>Sign Out</button>
+    </div>
+  </aside>
+
+  <main class="main" id="main" tabindex="-1"></main>
+  <nav class="bottomnav" id="bottom-nav" aria-label="Primary mobile"></nav>
+</div>
+
+<script src="assets/js/app.js"></script>
+</body>
+</html>
