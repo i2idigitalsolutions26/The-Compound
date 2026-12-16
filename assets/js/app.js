@@ -24,7 +24,7 @@ const configured =
   cfg.SUPABASE_URL && !cfg.SUPABASE_URL.includes("YOUR-PROJECT-REF") &&
   cfg.SUPABASE_ANON_KEY && !cfg.SUPABASE_ANON_KEY.includes("YOUR_");
 
-let supabase = null;
+let sb = null;
 let currentUser = null;
 let currentProfile = null;
 let currentMembership = null;
@@ -57,7 +57,7 @@ function busy(form, on) {
 
 /* ---------------- auth flows ---------------- */
 async function signUp(email, password, displayName) {
-  const { data, error } = await supabase.auth.signUp({
+  const { data, error } = await sb.auth.signUp({
     email, password,
     options: { data: { display_name: displayName } },
   });
@@ -84,7 +84,7 @@ async function afterAuth() {
 function wireAuthForms() {
   $("#form-login").addEventListener("submit", async (e) => {
     e.preventDefault(); busy(e.target, true); setMsg("login-msg", "");
-    const { error } = await supabase.auth.signInWithPassword({
+    const { error } = await sb.auth.signInWithPassword({
       email: $("#login-email").value.trim(),
       password: $("#login-password").value,
     });
@@ -96,7 +96,7 @@ function wireAuthForms() {
   $("#forgot-btn").addEventListener("click", async () => {
     const email = $("#login-email").value.trim();
     if (!email) return setMsg("login-msg", "Enter your email above first, then tap Forgot password.");
-    const { error } = await supabase.auth.resetPasswordForEmail(email, {
+    const { error } = await sb.auth.resetPasswordForEmail(email, {
       redirectTo: window.location.origin + window.location.pathname,
     });
     setMsg("login-msg", error ? error.message : "Password reset email sent — check your inbox.", !error);
@@ -109,7 +109,7 @@ function wireAuthForms() {
       if (!data.session) {
         setMsg("claim-msg", "Account created. Confirm your email, sign in, then tap “Claim Founding Admin.”", true);
       } else {
-        const { error } = await supabase.rpc("claim_founding_admin");
+        const { error } = await sb.rpc("claim_founding_admin");
         if (error) throw error;
         await afterAuth();
       }
@@ -125,7 +125,7 @@ function wireAuthForms() {
       if (!data.session) {
         setMsg("invite-msg", "Account created. Confirm your email, sign in, then redeem your invite code.", true);
       } else {
-        const { error } = await supabase.rpc("redeem_invite_code", { p_code: code });
+        const { error } = await sb.rpc("redeem_invite_code", { p_code: code });
         if (error) throw error;
         await afterAuth();
       }
@@ -135,7 +135,7 @@ function wireAuthForms() {
 
   $("#join-claim-btn").addEventListener("click", async () => {
     setMsg("join-msg", "");
-    const { error } = await supabase.rpc("claim_founding_admin");
+    const { error } = await sb.rpc("claim_founding_admin");
     if (error) setMsg("join-msg", error.message);
     else await afterAuth();
   });
@@ -143,13 +143,13 @@ function wireAuthForms() {
     setMsg("join-msg", "");
     const code = $("#join-code").value.trim().toUpperCase();
     if (!code) return setMsg("join-msg", "Enter your invite code first.");
-    const { error } = await supabase.rpc("redeem_invite_code", { p_code: code });
+    const { error } = await sb.rpc("redeem_invite_code", { p_code: code });
     if (error) setMsg("join-msg", error.message);
     else await afterAuth();
   });
-  $("#join-signout-btn").addEventListener("click", () => supabase.auth.signOut());
+  $("#join-signout-btn").addEventListener("click", () => sb.auth.signOut());
   document.querySelectorAll("[data-signout]").forEach((b) =>
-    b.addEventListener("click", () => supabase.auth.signOut()));
+    b.addEventListener("click", () => sb.auth.signOut()));
 }
 
 /* ---------------- shell rendering ---------------- */
@@ -243,15 +243,20 @@ function emptyStateHTML(s) {
 /* ---------------- boot ---------------- */
 async function boot() {
   if (!configured) { showEntry("setup-card"); return; }
-  supabase = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY);
+  sb = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY);
   wireAuthForms();
-  supabase.auth.onAuthStateChange(async (_event, session) => {
+  sb.auth.onAuthStateChange(async (_event, session) => {
     currentUser = session ? session.user : null;
     if (currentUser) await afterAuth();
     else { currentProfile = null; currentMembership = null; showEntry("auth-card"); }
   });
-  const { data } = await supabase.auth.getSession();
+  const { data } = await sb.auth.getSession();
   if (!data.session) showEntry("auth-card");
   // existing session routes via onAuthStateChange (INITIAL_SESSION)
 }
-document.addEventListener("DOMContentLoaded", boot);
+document.addEventListener("DOMContentLoaded", () => {
+  boot().catch((err) => {
+    console.error(err);
+    showEntry(configured ? "auth-card" : "setup-card");
+  });
+});
