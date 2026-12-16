@@ -27,8 +27,8 @@ This is an independent brand. No i2i Digital Solutions branding anywhere.
   (Oswald), an architectural TC monogram (three structural columns = three
   founders) and a circular heritage seal, both inline SVG and
   single-color capable.
-- **App shell** — desktop sidebar + mobile top bar/bottom nav, all nine
-  sections (Dashboard, The Market, Game Day, The Grind, Faith, The
+- **App shell** — desktop sidebar + mobile top bar/bottom nav, all sections (Dashboard, The Market, Game Day, The Season
+  — admin-shared, hidden without access — The Grind, Faith, The
   Challenge, Business, The League, Live). Dashboard greets the
   member by name with honest empty states; unbuilt sections name the phase
   that builds them. No fabricated data anywhere.
@@ -266,6 +266,31 @@ Compound Challenge**, a workout accountability feature:
 Run `supabase/phase4.sql` once after `phase3c.sql`
 (idempotent), then deploy the frontend (assets cache-busted
 with `?v=8`).
+
+### Phase 4b — The Season
+
+- **The Season** — Northwestern Girls Basketball scores,
+  record (computed from entered finals, with home/away
+  split), results with W/L badges, and the upcoming
+  schedule. Private by design: only the founding admin and
+  members he grants (`season_viewers`) can see it — the nav
+  item (after Game Day) is hidden for everyone else and RLS
+  blocks their reads server-side. Access is checked on
+  sign-in, so a newly granted member sees it at next login.
+- **Admin editing** — the founding admin adds/edits/deletes
+  games (date, opponent, home/away/neutral, location, tip
+  time, scores; blank scores = upcoming, filled = final)
+  and toggles each member's viewing access in the section.
+  Granted viewers are read-only. No points, no feed
+  entries, no Realtime.
+- **Dashboard** — viewers (and the admin) get a Season card
+  with the record and next game; nobody else sees it.
+- **Seed** — `supabase/phase4b.sql` seeds the verified
+  2026-27 results (5-1 entering Dec 16, 2026) and schedule
+  only if the group has no games yet, so re-running never
+  duplicates or overwrites edits. Run it once after
+  `phase4.sql` (idempotent), then deploy the frontend
+  (assets cache-busted with `?v=9`).
 
 ## Setup (one time)
 

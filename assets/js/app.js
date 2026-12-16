@@ -3,7 +3,8 @@
 // Dashboard feed · The Grind · Faith · The League ·
 // The Market paper trading · Game Day predictions ·
 // The Compound Challenge workout accountability ·
-// Business ventures/milestones · Live events/RSVPs.
+// Business ventures/milestones · Live events/RSVPs ·
+// The Season (admin-shared team scores/schedule).
 // (Music sections removed by owner decision 2026-12-16.)
 // Phase 1 foundation (brand, shell, auth) preserved.
 // Points, trades, and prediction scoring are server-side only
@@ -16,6 +17,7 @@ const SECTIONS = [
   { id: "dashboard",    label: "Dashboard",    phase: 2, blurb: "The private headquarters: activity feed, daily focus, and the state of the brotherhood at a glance." },
   { id: "market",       label: "The Market",   phase: 3, blurb: "Paper trading on real prices. Every founder starts with $2,000 in virtual capital — percentage return decides, not account size." },
   { id: "gameday",      label: "Game Day",     phase: 3, blurb: "Real schedules, predictions that lock at game time, scored 10 / 20 / 50. No invented scores, ever." },
+  { id: "season",       label: "The Season",   phase: 4, blurb: "Northwestern Girls Basketball — scores, record, and schedule, shared by the founding admin with selected members." },
   { id: "grind",        label: "The Grind",    phase: 2, blurb: "Goals, streaks, and accountability. Daily goals 10 points, weekly 25, seven-day streak 50." },
   { id: "faith",        label: "Faith",        phase: 2, blurb: "Daily Scripture from a licensed source, private journals, and prayer intentions you control." },
   { id: "challenge",    label: "The Challenge",phase: 3, blurb: "The Compound Challenge: check in your workout, protect the streak, climb the board." },
@@ -23,7 +25,7 @@ const SECTIONS = [
   { id: "league",       label: "The League",   phase: 2, blurb: "The championship board: rankings, achievements, and a permanent, auditable point ledger." },
   { id: "live",         label: "Live",         phase: 4, blurb: "Scheduled sessions, watch parties, and shared experiences with RSVPs." },
 ];
-const LIVE_SECTIONS = ["dashboard", "market", "gameday", "grind", "faith", "challenge", "business", "league", "live"];
+const LIVE_SECTIONS = ["dashboard", "market", "gameday", "season", "grind", "faith", "challenge", "business", "league", "live"];
 
 const $ = (sel) => document.querySelector(sel);
 const cfg = window.COMPOUND_CONFIG || {};
@@ -36,6 +38,7 @@ let currentUser = null;
 let currentProfile = null;
 let currentMembership = null;
 let activeSection = "dashboard";
+let seasonAccess = false; // founding admin, or granted in season_viewers
 let leaguePeriod = "all";
 
 /* ---------------- small helpers ---------------- */
@@ -131,7 +134,10 @@ async function afterAuth() {
     .order("joined_at", { ascending: true })
     .limit(1).maybeSingle();
   currentMembership = membership;
-  if (membership) renderShell();
+  if (membership) {
+    await checkSeasonAccess();
+    renderShell();
+  }
   else showEntry("join-card");
 }
 
@@ -210,6 +216,26 @@ function roleLabel(role) {
   return { founding_admin: "Founding Admin", admin: "Admin", member: "Founding Member" }[role] || "Member";
 }
 
+function isFoundingAdmin() {
+  return !!(currentMembership && currentMembership.role === "founding_admin");
+}
+// The Season is private: founding admin always sees it; other
+// members only when the admin granted them a season_viewers row.
+// Checked on sign-in (afterAuth); RLS enforces it server-side
+// regardless of what the nav shows. Pre-migration, non-admins
+// simply don't see the section.
+async function checkSeasonAccess() {
+  if (isFoundingAdmin()) { seasonAccess = true; return seasonAccess; }
+  try {
+    const { data, error } = await sb.from("season_viewers")
+      .select("user_id")
+      .eq("group_id", groupId()).eq("user_id", currentUser.id)
+      .maybeSingle();
+    seasonAccess = !error && !!data;
+  } catch (e) { seasonAccess = false; }
+  return seasonAccess;
+}
+
 function renderShell() {
   $("#entry").classList.add("hidden");
   $("#shell").classList.remove("hidden");
@@ -218,7 +244,8 @@ function renderShell() {
 
   const side = $("#side-nav"), bottom = $("#bottom-nav");
   side.innerHTML = ""; bottom.innerHTML = "";
-  SECTIONS.forEach((s, i) => {
+  SECTIONS.filter((s) => s.id !== "season" || seasonAccess)
+    .forEach((s, i) => {
     const b = document.createElement("button");
     b.innerHTML = `<span class="num">${String(i + 1).padStart(2, "0")}</span>${s.label}`;
     b.dataset.section = s.id;
@@ -234,6 +261,7 @@ function renderShell() {
 }
 
 function goTo(id) {
+  if (id === "season" && !seasonAccess) id = "dashboard";
   activeSection = id;
   document.querySelectorAll("[data-section]").forEach((b) =>
     b.classList.toggle("active", b.dataset.section === id));
@@ -243,6 +271,7 @@ function goTo(id) {
     dashboard: renderDashboard,
     market: renderMarket,
     gameday: renderGameDay,
+    season: renderSeason,
     grind: renderGrind,
     faith: renderFaith,
     challenge: renderChallenge,
@@ -579,6 +608,21 @@ async function renderDashboard(main) {
     nextLive = (lives && lives[0]) || null;
   } catch (e) { liveReady = false; }
 
+  let seasonCard = "";
+  if (seasonAccess) {
+    try {
+      const sGames = await loadSeasonGames();
+      const sRec = seasonRecord(sGames);
+      const sNext = seasonNextGame(sGames);
+      seasonCard = `<article class="card"><h3>The Season</h3>
+        <div class="big">${sRec.label}</div>
+        <p class="note">Northwestern Girls Basketball${sNext
+          ? ` · Next: ${esc(seasonMatchup(sNext))}, ${fmtSeasonDate(sNext.game_date)}${sNext.tip_time ? " · " + esc(sNext.tip_time) : ""}`
+          : " · No upcoming games listed."}</p>
+        <button class="btn ghost small" data-action="goto" data-target="season">Open The Season</button></article>`;
+    } catch (e) { seasonCard = ""; }
+  }
+
   let verse = null, verseDone = false;
   try { verse = await fetchScripture(); } catch (e) { verse = null; }
   verseDone = await scriptureDoneToday();
@@ -657,6 +701,7 @@ async function renderDashboard(main) {
             : `<div class="big">Quiet</div>
                <p class="note">No live sessions scheduled. Put one on the calendar.</p>`}
         <button class="btn ghost small" data-action="goto" data-target="live">Open Live</button></article>
+      ${seasonCard}
     </div>
     <div class="grid two">
       <article class="card"><h3>The League — Standings</h3>
@@ -1344,6 +1389,229 @@ async function renderBusiness(main) {
       toast("Milestone set. 25 points when it falls.");
       goTo("business");
     });
+  });
+}
+
+/* ---------------- The Season (Phase 4b) ----------------
+   Northwestern Girls Basketball scores, record, and schedule.
+   Private by design: only the founding admin and members he
+   grants (season_viewers) can see it — nav hides it otherwise
+   and RLS blocks reads server-side. Admin edits; viewers
+   read-only. No points, no feed. */
+function seasonIsFinal(g) {
+  return g.our_score != null && g.their_score != null;
+}
+function seasonRecord(games) {
+  const rec = { w: 0, l: 0, t: 0, homeW: 0, homeL: 0, awayW: 0, awayL: 0 };
+  (games || []).filter(seasonIsFinal).forEach((g) => {
+    const won = Number(g.our_score) > Number(g.their_score);
+    const lost = Number(g.our_score) < Number(g.their_score);
+    if (won) rec.w++; else if (lost) rec.l++; else rec.t++;
+    if (g.home_away === "home") { if (won) rec.homeW++; else if (lost) rec.homeL++; }
+    if (g.home_away === "away") { if (won) rec.awayW++; else if (lost) rec.awayL++; }
+  });
+  rec.label = rec.w + "-" + rec.l + (rec.t ? "-" + rec.t : "");
+  return rec;
+}
+function seasonNextGame(games) {
+  const open = (games || []).filter((g) => !seasonIsFinal(g))
+    .slice().sort((a, b) => a.game_date.localeCompare(b.game_date));
+  return open.find((g) => g.game_date >= todayET()) || open[0] || null;
+}
+function fmtSeasonDate(iso) {
+  const [y, m, d] = String(iso).split("-").map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString("en-US", {
+    weekday: "short", month: "short", day: "numeric",
+  });
+}
+function seasonMatchup(g) {
+  if (g.home_away === "away") return "at " + g.opponent;
+  if (g.home_away === "neutral") return g.opponent;
+  return "vs " + g.opponent;
+}
+async function loadSeasonGames() {
+  const { data, error } = await sb.from("season_games")
+    .select("*").eq("group_id", groupId())
+    .order("game_date", { ascending: true });
+  if (error) throw error;
+  return data || [];
+}
+
+async function renderSeason(main) {
+  const admin = isFoundingAdmin();
+  const games = await loadSeasonGames();
+  const rec = seasonRecord(games);
+  const finals = games.filter(seasonIsFinal)
+    .slice().sort((a, b) => b.game_date.localeCompare(a.game_date));
+  const upcoming = games.filter((g) => !seasonIsFinal(g))
+    .slice().sort((a, b) => a.game_date.localeCompare(b.game_date));
+  const next = seasonNextGame(games);
+
+  let accessCard = "";
+  if (admin) {
+    const roster = await loadRoster();
+    const { data: viewers, error: vErr } = await sb.from("season_viewers")
+      .select("user_id").eq("group_id", groupId());
+    if (vErr) throw vErr;
+    const granted = new Set((viewers || []).map((v) => v.user_id));
+    const rows = roster
+      .filter((m) => m.role !== "founding_admin")
+      .map((m) => `
+        <div class="board-row">
+          <span class="who"><strong>${esc(m.name)}</strong>
+            <small>${granted.has(m.user_id) ? "Can view The Season" : "No access"}</small></span>
+          <button class="chip${granted.has(m.user_id) ? " on" : ""}"
+            data-action="toggle-season-viewer" data-id="${m.user_id}"
+            data-granted="${granted.has(m.user_id) ? "1" : ""}">
+            ${granted.has(m.user_id) ? "Revoke" : "Grant Access"}</button>
+        </div>`).join("");
+    accessCard = `
+      <div class="rule"></div>
+      <h3 class="section-title">Who Can See This</h3>
+      <article class="card">
+        <p class="note">Only you and the members you grant can see The Season.
+          Everyone else doesn't even get the nav item.</p>
+        <div class="board" style="margin-top:10px">
+          ${rows || `<p class="note small">No other members yet — grant access here once the founders join.</p>`}
+        </div>
+      </article>`;
+  }
+
+  const resultRow = (g) => {
+    const won = Number(g.our_score) > Number(g.their_score);
+    const tied = Number(g.our_score) === Number(g.their_score);
+    return `<div class="board-row season-row">
+      <span class="season-badge ${won ? "win" : tied ? "tie" : "loss-badge"}">${won ? "W" : tied ? "T" : "L"}</span>
+      <span class="who"><strong>${esc(seasonMatchup(g))}</strong>
+        <small>${fmtSeasonDate(g.game_date)}${g.location ? " · " + esc(g.location) : ""}</small></span>
+      <span class="season-score">${g.our_score}–${g.their_score}</span>
+      ${admin ? `<button class="chip" data-action="edit-game" data-id="${g.id}">Edit</button>
+                 <button class="chip" data-action="delete-game" data-id="${g.id}">Delete</button>` : ""}
+    </div>`;
+  };
+  const upcomingRow = (g) => `
+    <div class="board-row season-row">
+      <span class="who"><strong>${esc(seasonMatchup(g))}</strong>
+        <small>${fmtSeasonDate(g.game_date)}${g.tip_time ? " · " + esc(g.tip_time) : ""}${g.location ? " · " + esc(g.location) : ""}${g.game_date < todayET() ? " · score pending" : ""}</small></span>
+      ${admin ? `<button class="chip" data-action="edit-game" data-id="${g.id}">Edit</button>
+                 <button class="chip" data-action="delete-game" data-id="${g.id}">Delete</button>` : ""}
+    </div>`;
+
+  main.innerHTML = `
+    ${pageHead("The Compound · The Season", "Northwestern Girls Basketball",
+      "Scores, record, and schedule — shared with the members selected to see it.")}
+    <div class="grid">
+      <article class="card championship"><h3>Record</h3>
+        <div class="big">${rec.label}</div>
+        <p class="note">Home ${rec.homeW}-${rec.homeL} · Away ${rec.awayW}-${rec.awayL}</p></article>
+      <article class="card"><h3>Next Game</h3>
+        ${next
+          ? `<div class="big" style="font-size:1.5rem">${esc(seasonMatchup(next))}</div>
+             <p class="note">${fmtSeasonDate(next.game_date)}${next.tip_time ? " · " + esc(next.tip_time) : ""}${next.location ? " · " + esc(next.location) : ""}</p>`
+          : `<div class="big">—</div><p class="note">No upcoming games on the schedule.</p>`}
+      </article>
+    </div>
+    <div class="rule"></div>
+    <h3 class="section-title">Schedule</h3>
+    <article class="card"><div class="board">
+      ${upcoming.length ? upcoming.map(upcomingRow).join("")
+        : `<p class="note">No upcoming games listed.</p>`}
+    </div></article>
+    <div class="rule"></div>
+    <h3 class="section-title">Results</h3>
+    <article class="card"><div class="board">
+      ${finals.length ? finals.map(resultRow).join("")
+        : `<p class="note">No finals entered yet.</p>`}
+    </div></article>
+    ${admin ? `
+    <div class="rule"></div>
+    <h3 class="section-title" id="game-form-title">Add a Game</h3>
+    <form id="game-form" class="card form-card">
+      <input type="hidden" id="game-id" value="">
+      <div class="form-grid">
+        <div><label for="game-date">Date</label>
+          <input id="game-date" type="date" required></div>
+        <div><label for="game-opponent">Opponent</label>
+          <input id="game-opponent" type="text" maxlength="120" required
+            placeholder="e.g. Bellefontaine"></div>
+        <div><label for="game-home-away">Home / Away</label>
+          <select id="game-home-away">
+            <option value="home">Home</option>
+            <option value="away">Away</option>
+            <option value="neutral">Neutral / Showcase</option>
+          </select></div>
+        <div><label for="game-tip">Tip time (optional)</label>
+          <input id="game-tip" type="text" maxlength="30" placeholder="e.g. 7:00 PM"></div>
+        <div><label for="game-location">Location (optional)</label>
+          <input id="game-location" type="text" maxlength="160"
+            placeholder="e.g. Northwestern HS"></div>
+      </div>
+      <div class="form-grid">
+        <div><label for="game-our">Our score (blank = upcoming)</label>
+          <input id="game-our" type="number" min="0" max="300" inputmode="numeric"></div>
+        <div><label for="game-their">Their score</label>
+          <input id="game-their" type="number" min="0" max="300" inputmode="numeric"></div>
+      </div>
+      <button class="btn" type="submit" id="game-submit">Add Game</button>
+      <button class="btn ghost" type="button" id="game-cancel-edit"
+        style="display:none">Cancel Edit</button>
+      <p class="form-msg" id="game-msg" role="status"></p>
+    </form>` : ""}
+    ${accessCard}`;
+
+  if (!admin) return;
+  const resetGameForm = () => {
+    $("#game-form").reset();
+    $("#game-id").value = "";
+    $("#game-form-title").textContent = "Add a Game";
+    $("#game-submit").textContent = "Add Game";
+    $("#game-cancel-edit").style.display = "none";
+    setMsg("game-msg", "");
+  };
+  main._editGame = (id) => {
+    const g = games.find((x) => x.id === id);
+    if (!g) return;
+    $("#game-id").value = g.id;
+    $("#game-date").value = g.game_date;
+    $("#game-opponent").value = g.opponent || "";
+    $("#game-home-away").value = g.home_away || "home";
+    $("#game-tip").value = g.tip_time || "";
+    $("#game-location").value = g.location || "";
+    $("#game-our").value = g.our_score == null ? "" : g.our_score;
+    $("#game-their").value = g.their_score == null ? "" : g.their_score;
+    $("#game-form-title").textContent = "Edit Game";
+    $("#game-submit").textContent = "Save Changes";
+    $("#game-cancel-edit").style.display = "";
+    $("#game-form").scrollIntoView({ behavior: "smooth", block: "start" });
+    $("#game-opponent").focus();
+  };
+  $("#game-cancel-edit").addEventListener("click", resetGameForm);
+  $("#game-form").addEventListener("submit", async (e) => {
+    e.preventDefault(); busy(e.target, true); setMsg("game-msg", "");
+    const our = $("#game-our").value.trim();
+    const their = $("#game-their").value.trim();
+    if ((our === "") !== (their === "")) {
+      busy(e.target, false);
+      setMsg("game-msg", "Enter both scores for a final, or leave both blank for an upcoming game.");
+      return;
+    }
+    const payload = {
+      game_date: $("#game-date").value,
+      opponent: $("#game-opponent").value.trim(),
+      home_away: $("#game-home-away").value,
+      tip_time: $("#game-tip").value.trim() || null,
+      location: $("#game-location").value.trim() || null,
+      our_score: our === "" ? null : Number(our),
+      their_score: their === "" ? null : Number(their),
+    };
+    const editId = $("#game-id").value;
+    const { error } = editId
+      ? await sb.from("season_games").update(payload).eq("id", editId)
+      : await sb.from("season_games").insert({ ...payload, group_id: groupId() });
+    busy(e.target, false);
+    if (error) { setMsg("game-msg", error.message); return; }
+    toast(editId ? "Game updated." : "Game added to The Season.");
+    goTo("season");
   });
 }
 
@@ -2851,6 +3119,40 @@ document.addEventListener("click", async (e) => {
   const action = btn.dataset.action;
   try {
     if (action === "goto") { goTo(btn.dataset.target); return; }
+
+    if (action === "toggle-season-viewer") {
+      btn.disabled = true;
+      const { error } = btn.dataset.granted
+        ? await sb.from("season_viewers").delete()
+            .eq("group_id", groupId()).eq("user_id", btn.dataset.id)
+        : await sb.from("season_viewers").insert({
+            group_id: groupId(), user_id: btn.dataset.id,
+            granted_by: currentUser.id,
+          });
+      if (error) throw error;
+      toast(btn.dataset.granted
+        ? "Season access revoked."
+        : "Season access granted — it appears for them next sign-in.");
+      goTo("season");
+      return;
+    }
+
+    if (action === "edit-game") {
+      const main = $("#main");
+      if (main && main._editGame) main._editGame(btn.dataset.id);
+      return;
+    }
+
+    if (action === "delete-game") {
+      if (!window.confirm("Delete this game from The Season?")) return;
+      btn.disabled = true;
+      const { error } = await sb.from("season_games")
+        .delete().eq("id", btn.dataset.id);
+      if (error) throw error;
+      toast("Game deleted.");
+      goTo("season");
+      return;
+    }
 
     if (action === "league-period") {
       leaguePeriod = btn.dataset.period;

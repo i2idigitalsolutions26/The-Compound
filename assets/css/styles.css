@@ -347,3 +347,15 @@ article.card textarea:focus{outline:none;border-color:var(--gold)}
   border-radius:10px;overflow:hidden}
 .embed-wrap iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
 .live-card .btn.small{margin-top:12px}
+
+/* ---------- Phase 4b: The Season ---------- */
+.season-badge{flex:none;width:30px;height:30px;border-radius:50%;
+  display:flex;align-items:center;justify-content:center;
+  font-family:var(--condensed);font-size:.8rem;letter-spacing:.06em;
+  border:1px solid var(--line);color:var(--stone)}
+.season-badge.win{background:rgba(107,38,56,.65);
+  border-color:var(--gold);color:var(--gold)}
+.season-badge.loss-badge{color:var(--stone)}
+.season-score{font-family:var(--condensed);font-size:1.15rem;
+  letter-spacing:.04em;color:var(--ivory);white-space:nowrap}
+.season-row .chip{flex:none}
