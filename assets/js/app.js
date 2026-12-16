@@ -67,10 +67,10 @@ async function signUp(email, password, displayName) {
 
 async function afterAuth() {
   // Signed in: load profile + membership, then route.
-  const { data: profile } = await supabase
+  const { data: profile } = await sb
     .from("profiles").select("*").eq("id", currentUser.id).maybeSingle();
   currentProfile = profile;
-  const { data: membership } = await supabase
+  const { data: membership } = await sb
     .from("group_members")
     .select("*, groups(name)")
     .eq("user_id", currentUser.id)
