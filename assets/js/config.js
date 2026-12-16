@@ -13,4 +13,10 @@
 window.COMPOUND_CONFIG = {
   SUPABASE_URL: "https://dyhixudhxltjaizyqobu.supabase.co",
   SUPABASE_ANON_KEY: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImR5aGl4dWRoeGx0amFpenlxb2J1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc0MzYwMjQsImV4cCI6MjExMzAxMjAyNH0.noXrp2ObbLRRTNrYRpmOTvybvDP8xbvYUoxk3b2th7A",
+  // Twelve Data (twelvedata.com) free API key for Market quotes.
+  // Free tier is enough for three founders. Leave empty and The
+  // Market shows an honest "market data not connected" state —
+  // prices are never fabricated. This key is frontend-visible by
+  // design of the free tier; it only reads public market data.
+  TWELVE_DATA_API_KEY: "",
 };

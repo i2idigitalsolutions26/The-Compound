@@ -1,9 +1,11 @@
 // ============================================================
-// THE COMPOUND — Phase 2 core experience
-// Dashboard feed · The Grind · Faith · The League.
+// THE COMPOUND — Phase 3 competition
+// Dashboard feed · The Grind · Faith · The League ·
+// The Market paper trading · Game Day predictions.
 // Phase 1 foundation (brand, shell, auth) preserved.
-// Points are awarded ONLY by server-side functions
-// (supabase/phase2.sql) — this client never writes the ledger.
+// Points, trades, and prediction scoring are server-side only
+// (supabase/phase2.sql + phase3.sql) — this client never
+// writes the ledger, balances, or outcomes.
 // ============================================================
 "use strict";
 
@@ -19,7 +21,7 @@ const SECTIONS = [
   { id: "league",       label: "The League",   phase: 2, blurb: "The championship board: rankings, achievements, and a permanent, auditable point ledger." },
   { id: "live",         label: "Live",         phase: 4, blurb: "Scheduled sessions, watch parties, and shared experiences with RSVPs." },
 ];
-const LIVE_SECTIONS = ["dashboard", "grind", "faith", "league"];
+const LIVE_SECTIONS = ["dashboard", "market", "gameday", "grind", "faith", "league"];
 
 const $ = (sel) => document.querySelector(sel);
 const cfg = window.COMPOUND_CONFIG || {};
@@ -63,7 +65,7 @@ function loadingHTML(label) {
 function errorHTML(err) {
   const msg = (err && err.message) || String(err);
   const hint = /function|rpc|schema cache/i.test(msg)
-    ? " If Phase 2 was just deployed, supabase/phase2.sql may still need to be run."
+    ? " If a phase was just deployed, its supabase/phaseN.sql may still need to be run."
     : "";
   return `<div class="empty"><h3>Something didn't load</h3>
     <p>${esc(msg)}${hint}</p></div>`;
@@ -237,6 +239,8 @@ function goTo(id) {
   window.scrollTo({ top: 0 });
   const render = {
     dashboard: renderDashboard,
+    market: renderMarket,
+    gameday: renderGameDay,
     grind: renderGrind,
     faith: renderFaith,
     league: renderLeague,
@@ -491,6 +495,30 @@ async function renderDashboard(main) {
   const streak = streakRes.data || { current_streak: 0, longest_streak: 0 };
   const cash = portfolioRes.data ? Number(portfolioRes.data.cash_balance) : 2000;
 
+  // Phase 3: real portfolio value from holdings at latest quotes
+  // (cached first, refreshed when a market-data key is configured).
+  let dashHoldings = [];
+  if (portfolioRes.data) {
+    const h = await sb.from("portfolio_holdings").select("*")
+      .eq("portfolio_id", portfolioRes.data.id);
+    dashHoldings = h.data || [];
+  }
+  const dashSymbols = dashHoldings.map((h) => h.symbol);
+  let dashQuotes = await loadCachedQuotes(dashSymbols);
+  if (marketConnected && dashSymbols.length) {
+    dashQuotes = { ...dashQuotes, ...(await fetchQuotes(dashSymbols)) };
+  }
+  const dashSummary = portfolioSummary(portfolioRes.data, dashHoldings, dashQuotes);
+  const quoteAges = Object.values(dashQuotes)
+    .map((q) => q.asOf).filter(Boolean).sort();
+  const quotesAsOf = quoteAges.length ? quoteAges[quoteAges.length - 1] : null;
+
+  const { data: upcomingGames } = await sb.from("sporting_events")
+    .select("*, leagues(name)")
+    .eq("status", "scheduled")
+    .gte("starts_at", new Date().toISOString())
+    .order("starts_at", { ascending: true }).limit(3);
+
   const { data: completions } = await sb.from("goal_completions")
     .select("goal_id").eq("user_id", currentUser.id)
     .eq("completed_on", todayET());
@@ -542,9 +570,13 @@ async function renderDashboard(main) {
         <p class="note">Daily goals completed today.</p></article>
       <article class="card"><h3>Active Streak</h3><div class="big">${streak.current_streak} day${streak.current_streak === 1 ? "" : "s"}</div>
         <p class="note">Longest: ${streak.longest_streak} days. Seven straight earns a 50-point bonus.</p></article>
-      <article class="card"><h3>Portfolio</h3><div class="big">$${cash.toLocaleString("en-US", { minimumFractionDigits: 0 })}</div>
-        <p class="note">Virtual starting capital. Paper trading opens with The Market in Phase 3 — return tracking starts then.</p>
-        <span class="phase-tag">Phase 3</span></article>
+      <article class="card"><h3>Portfolio</h3><div class="big">${fmtMoney(dashSummary.total)}</div>
+        <p class="note"><span class="${gainClass(dashSummary.returnPercent)}">${fmtPct(dashSummary.returnPercent)}</span>
+          vs ${fmtMoney(dashSummary.start)} start · ${fmtMoney(dashSummary.cash)} cash${dashSummary.unpriced
+            ? ` · ${dashSummary.unpriced} holding(s) unpriced` : ""}${quotesAsOf
+            ? ` · quotes as of ${new Date(quotesAsOf).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`
+            : ""}</p>
+        <button class="btn ghost small" data-action="goto" data-target="market">Open The Market</button></article>
     </div>
     <div class="grid two">
       <article class="card"><h3>The League — Standings</h3>
@@ -555,7 +587,19 @@ async function renderDashboard(main) {
         <div style="margin-top:12px">${goalRows}</div>
       </article>
     </div>
-    <div class="grid" style="margin-top:16px">${scriptureCardHTML(verse, verseDone, true)}</div>
+    <div class="grid two">
+      <article class="card"><h3>Upcoming Games</h3>
+        <div class="board" style="margin-top:14px">
+          ${(upcomingGames && upcomingGames.length)
+            ? upcomingGames.map((g) => `<div class="board-row">
+                <span class="who"><strong>${esc(g.away_label)} @ ${esc(g.home_label)}</strong>
+                <small>${esc((g.leagues && g.leagues.name) || "")} · ${fmtGameTime(g.starts_at)}</small></span></div>`).join("")
+            : `<p class="note">No synced games yet. Open Game Day to pull the real slate from ESPN.</p>`}
+        </div>
+        <button class="btn ghost small" data-action="goto" data-target="gameday">Open Game Day</button>
+      </article>
+      ${scriptureCardHTML(verse, verseDone, true)}
+    </div>
     <div class="rule"></div>
     <h3 class="section-title">The Feed</h3>
     <div class="feed">${feedHTML(feedBundle, roster)}</div>`;
@@ -975,6 +1019,831 @@ async function renderLeague(main) {
       <p>Season champions and milestone moments will be enshrined here as the brotherhood makes them. Nothing to display yet — and nothing invented.</p></div>`;
 }
 
+/* ---------------- The Market (Phase 3) ----------------
+   Paper trading on real quotes. Quote source: Twelve Data
+   (twelvedata.com) — verified CORS-open (Access-Control-Allow-
+   Origin: *) with quote / time_series / symbol_search endpoints.
+   Stooq, Yahoo, and Nasdaq were checked 2026-12-16 and are
+   CORS-blocked or bot-walled from the browser, so they cannot
+   be used client-side. A free Twelve Data key goes in
+   config.js (TWELVE_DATA_API_KEY); without it, quotes show an
+   honest unavailable state and trading stays disabled.
+   Prices are NEVER fabricated. Every quote is labeled with its
+   source and as-of time; cached quotes are labeled stale. */
+const TD_KEY = (cfg.TWELVE_DATA_API_KEY || "").trim();
+const marketConnected = TD_KEY.length > 0;
+let marketQuote = null; // last searched quote {symbol,name,price,...}
+
+function fmtMoney(n) {
+  const v = Number(n) || 0;
+  return (v < 0 ? "-$" : "$") + Math.abs(v).toLocaleString("en-US",
+    { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+function fmtPrice(n) {
+  return "$" + Number(n).toLocaleString("en-US",
+    { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+}
+function fmtPct(n) {
+  const v = Number(n) || 0;
+  return (v > 0 ? "+" : "") + v.toFixed(2) + "%";
+}
+function gainClass(n) { return Number(n) > 0 ? "gain" : Number(n) < 0 ? "loss" : ""; }
+function validSymbol(s) { return /^[A-Z][A-Z0-9.\-]{0,9}$/.test(s); }
+
+async function tdFetch(path) {
+  const res = await fetch("https://api.twelvedata.com/" + path +
+    (path.includes("?") ? "&" : "?") + "apikey=" + encodeURIComponent(TD_KEY));
+  if (!res.ok) throw new Error("Market data source unavailable (" + res.status + ")");
+  const data = await res.json();
+  if (data && data.status === "error") {
+    throw new Error(data.message || "Market data source returned an error");
+  }
+  return data;
+}
+function normalizeQuote(symbol, d) {
+  const price = Number(d.close);
+  if (!price || price <= 0) return null;
+  const ts = d.last_quote_at ? Number(d.last_quote_at) * 1000
+    : d.timestamp ? Number(d.timestamp) * 1000 : null;
+  return {
+    symbol,
+    name: d.name || null,
+    price,
+    change: d.change != null ? Number(d.change) : null,
+    changePercent: d.percent_change != null ? Number(d.percent_change) : null,
+    previousClose: d.previous_close != null ? Number(d.previous_close) : null,
+    asOf: ts ? new Date(ts).toISOString() : null,
+    provider: "Twelve Data",
+  };
+}
+async function fetchQuote(symbol) {
+  if (!marketConnected) throw new Error("Market data is not connected yet");
+  const data = await tdFetch("quote?symbol=" + encodeURIComponent(symbol));
+  const q = normalizeQuote(symbol, data);
+  if (!q) throw new Error("No quote found for " + symbol);
+  cacheQuote(q);
+  return q;
+}
+async function fetchQuotes(symbols) {
+  // Batch where possible; returns {SYMBOL: quote}. Best-effort:
+  // failures leave symbols unpriced rather than inventing prices.
+  const out = {};
+  if (!marketConnected || !symbols.length) return out;
+  try {
+    const data = await tdFetch("quote?symbol=" +
+      symbols.map(encodeURIComponent).join(","));
+    if (symbols.length === 1) {
+      const q = normalizeQuote(symbols[0], data);
+      if (q) out[symbols[0]] = q;
+    } else {
+      symbols.forEach((s) => {
+        if (data[s] && data[s].status !== "error") {
+          const q = normalizeQuote(s, data[s]);
+          if (q) out[s] = q;
+        }
+      });
+    }
+  } catch (e) { /* honest: unpriced */ }
+  Object.values(out).forEach(cacheQuote);
+  return out;
+}
+function cacheQuote(q) {
+  sb.rpc("cache_quote", {
+    p_symbol: q.symbol,
+    p_company_name: q.name,
+    p_price: q.price,
+    p_change_amount: q.change,
+    p_change_percent: q.changePercent,
+    p_provider: q.provider,
+    p_as_of: q.asOf,
+  }).then(() => {}, () => {});
+}
+async function fetchHistory(symbol) {
+  const data = await tdFetch("time_series?symbol=" +
+    encodeURIComponent(symbol) + "&interval=1day&outputsize=90");
+  const values = (data.values || [])
+    .map((v) => ({ date: v.datetime, close: Number(v.close) }))
+    .filter((v) => v.close > 0)
+    .reverse();
+  if (!values.length) throw new Error("No price history for " + symbol);
+  return values;
+}
+function chartSVG(points) {
+  const w = 640, h = 180, pad = 8;
+  const closes = points.map((p) => p.close);
+  const min = Math.min(...closes), max = Math.max(...closes);
+  const span = max - min || 1;
+  const step = (w - pad * 2) / Math.max(points.length - 1, 1);
+  const coords = points.map((p, i) =>
+    (pad + i * step).toFixed(1) + "," +
+    (h - pad - ((p.close - min) / span) * (h - pad * 2)).toFixed(1)).join(" ");
+  const up = closes[closes.length - 1] >= closes[0];
+  return `<svg class="price-chart" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"
+      role="img" aria-label="Price history chart">
+    <polyline points="${coords}" fill="none"
+      stroke="${up ? "#93c47d" : "#e08a97"}" stroke-width="2"/></svg>
+    <div class="chart-meta"><span>${esc(points[0].date)} · ${fmtPrice(closes[0])}</span>
+    <span>${esc(points[points.length - 1].date)} · ${fmtPrice(closes[closes.length - 1])}</span></div>`;
+}
+function quoteCardHTML(q, holding) {
+  const change = q.change == null ? "" :
+    `<span class="${gainClass(q.change)}">${q.change > 0 ? "+" : ""}${Number(q.change).toFixed(2)} (${fmtPct(q.changePercent)})</span>`;
+  return `<article class="card quote-card">
+    <div class="goal-head"><strong>${esc(q.symbol)}</strong>
+      ${q.name ? `<span class="note">${esc(q.name)}</span>` : ""}
+      <span class="tag dim">Paper Trading</span></div>
+    <div class="big">${fmtPrice(q.price)} ${change}</div>
+    <p class="note small">Latest quote via ${esc(q.provider)}${q.asOf
+      ? " · as of " + new Date(q.asOf).toLocaleString("en-US",
+          { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
+      : ""} · delayed data, not a live feed</p>
+    ${holding ? `<p class="note">You hold ${Number(holding.shares)} shares · avg cost ${fmtPrice(holding.average_cost)}</p>` : ""}
+    <div class="trade-row">
+      <div><label for="trade-shares">Shares</label>
+        <input id="trade-shares" type="number" min="0" step="any" value="1"></div>
+      <button class="btn small" data-action="trade" data-side="buy">Buy</button>
+      <button class="btn ghost small" data-action="trade" data-side="sell">Sell</button>
+      <button class="chip" data-action="watch-add-symbol" data-symbol="${esc(q.symbol)}">+ Watchlist</button>
+    </div>
+    <p class="note small" id="trade-estimate"></p>
+    <div id="chart-slot"><p class="note small">Loading price history…</p></div>
+  </article>`;
+}
+
+async function loadPortfolioBundle() {
+  const { data: portfolio, error } = await sb.from("portfolios")
+    .select("*").eq("user_id", currentUser.id).maybeSingle();
+  if (error) throw error;
+  let holdings = [];
+  if (portfolio) {
+    const h = await sb.from("portfolio_holdings").select("*")
+      .eq("portfolio_id", portfolio.id).order("symbol");
+    if (h.error) throw h.error;
+    holdings = h.data || [];
+  }
+  return { portfolio, holdings };
+}
+async function loadCachedQuotes(symbols) {
+  const out = {};
+  if (!symbols.length) return out;
+  const { data } = await sb.from("market_data_cache").select("*")
+    .in("symbol", symbols);
+  (data || []).forEach((row) => {
+    if (row.price != null) {
+      out[row.symbol] = {
+        symbol: row.symbol, name: row.company_name,
+        price: Number(row.price),
+        change: row.change_amount != null ? Number(row.change_amount) : null,
+        changePercent: row.change_percent != null ? Number(row.change_percent) : null,
+        asOf: row.as_of, provider: row.provider || "cache", cached: true,
+      };
+    }
+  });
+  return out;
+}
+function portfolioSummary(portfolio, holdings, quotes) {
+  const cash = portfolio ? Number(portfolio.cash_balance) : 2000;
+  const start = portfolio ? Number(portfolio.starting_capital) : 2000;
+  let holdingsValue = 0, unpriced = 0;
+  holdings.forEach((h) => {
+    const q = quotes[h.symbol];
+    if (q) holdingsValue += Number(h.shares) * q.price;
+    else unpriced += 1;
+  });
+  const total = cash + holdingsValue;
+  return {
+    cash, start, holdingsValue, total, unpriced,
+    returnPercent: start ? (total / start - 1) * 100 : 0,
+  };
+}
+
+async function renderMarket(main) {
+  const [roster, bundle, txnRes, watchRes, researchRes] = await Promise.all([
+    loadRoster(),
+    loadPortfolioBundle(),
+    sb.from("market_transactions").select("*")
+      .eq("user_id", currentUser.id)
+      .order("created_at", { ascending: false }).limit(20),
+    sb.from("watchlists").select("*, watchlist_items(*)")
+      .eq("user_id", currentUser.id).order("created_at"),
+    sb.from("investment_research").select("*")
+      .eq("group_id", groupId())
+      .order("created_at", { ascending: false }).limit(30),
+  ]);
+  if (txnRes.error) throw txnRes.error;
+  if (watchRes.error) throw watchRes.error;
+  if (researchRes.error) throw researchRes.error;
+  const { portfolio, holdings } = bundle;
+  const transactions = txnRes.data || [];
+  const research = researchRes.data || [];
+  const nameOf = (id) => {
+    const m = roster.find((x) => x.user_id === id);
+    return m ? m.name : "A founder";
+  };
+
+  // Ensure a default watchlist exists.
+  let watchlists = watchRes.data || [];
+  if (!watchlists.length) {
+    const { data: created, error } = await sb.from("watchlists")
+      .insert({ user_id: currentUser.id, name: "Watchlist" })
+      .select("*, watchlist_items(*)").single();
+    if (!error && created) watchlists = [created];
+  }
+  const watchItems = watchlists.flatMap((w) =>
+    (w.watchlist_items || []).map((i) => ({ ...i, watchlist_id: w.id })));
+
+  // Quotes: cached first, refreshed live when a key is configured.
+  const symbols = [...new Set([
+    ...holdings.map((h) => h.symbol),
+    ...watchItems.map((i) => i.symbol),
+  ])];
+  let quotes = await loadCachedQuotes(symbols);
+  if (marketConnected && symbols.length) {
+    const fresh = await fetchQuotes(symbols);
+    quotes = { ...quotes, ...fresh };
+  }
+  const summary = portfolioSummary(portfolio, holdings, quotes);
+
+  // Group comparison by % return (names + totals only).
+  let comparison = null;
+  try {
+    const { data, error } = await sb.rpc("portfolio_comparison",
+      { p_group: groupId() });
+    if (!error) comparison = data;
+  } catch (e) { comparison = null; }
+
+  // Weekly review status.
+  const monday = (() => {
+    const d = new Date(new Date().toLocaleString("en-US",
+      { timeZone: "America/New_York" }));
+    d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+    return d.toLocaleDateString("en-CA");
+  })();
+  const { data: myReview } = await sb.from("stock_reviews")
+    .select("id").eq("user_id", currentUser.id)
+    .eq("week_start", monday).maybeSingle();
+
+  const holdingRows = holdings.map((h) => {
+    const q = quotes[h.symbol];
+    const value = q ? Number(h.shares) * q.price : null;
+    const pl = q ? value - Number(h.shares) * Number(h.average_cost) : null;
+    return `<div class="board-row holding-row">
+      <span class="who"><strong>${esc(h.symbol)}</strong>
+        <small>${Number(h.shares)} shares · avg ${fmtPrice(h.average_cost)}${q
+          ? ` · last ${fmtPrice(q.price)}${q.cached ? " (cached)" : ""}`
+          : " · no quote yet"}</small></span>
+      <span class="pts">${value == null ? "—" : fmtMoney(value)}
+        ${pl == null ? "" : `<small class="${gainClass(pl)}">${pl >= 0 ? "+" : ""}${fmtMoney(pl)}</small>`}</span>
+      <button class="chip" data-action="quote-symbol" data-symbol="${esc(h.symbol)}">Quote</button>
+    </div>`;
+  }).join("");
+
+  const watchRows = watchItems.map((i) => {
+    const q = quotes[i.symbol];
+    return `<div class="board-row">
+      <span class="who"><strong>${esc(i.symbol)}</strong>
+        ${q && q.name ? `<small>${esc(q.name)}</small>` : ""}</span>
+      <span class="pts">${q ? fmtPrice(q.price) : "—"}
+        ${q && q.changePercent != null
+          ? `<small class="${gainClass(q.changePercent)}">${fmtPct(q.changePercent)}</small>` : ""}</span>
+      <button class="chip" data-action="quote-symbol" data-symbol="${esc(i.symbol)}">Quote</button>
+      <button class="chip" data-action="watch-remove" data-id="${i.id}">Remove</button>
+    </div>`;
+  }).join("");
+
+  const comparisonRows = comparison ? comparison.map((r, i) => `
+    <div class="board-row${i === 0 ? " first" : ""}${r.user_id === currentUser.id ? " me" : ""}">
+      <span class="rank">${i + 1}</span>
+      <span class="who">${esc(r.display_name)}
+        <small>${fmtMoney(r.total_value)} total${Number(r.unpriced_count)
+          ? ` · ${r.unpriced_count} holding(s) unpriced` : ""}</small></span>
+      <span class="pts ${gainClass(r.return_percent)}">${fmtPct(r.return_percent)}</span>
+    </div>`).join("") : "";
+
+  const researchCards = research.map((r) => `
+    <article class="card">
+      <div class="goal-head"><strong>${esc(r.symbol)} — ${esc(r.title)}</strong>
+        <span class="tag ${r.shared ? "gold" : "dim"}">${r.shared ? "Shared" : "Private"}</span></div>
+      <p class="entry-body">${esc(r.thesis)}</p>
+      <p class="note small">${esc(nameOf(r.author_id))} · ${fmtWhen(r.created_at)}</p>
+      ${r.author_id === currentUser.id ? `<div class="goal-actions">
+        <button class="chip" data-action="toggle-research-shared" data-id="${r.id}" data-shared="${r.shared}">
+          ${r.shared ? "Make Private" : "Share with Group"}</button>
+        <button class="chip" data-action="delete-research" data-id="${r.id}">Delete</button>
+      </div>` : ""}
+    </article>`).join("");
+
+  const txnRows = transactions.map((t) => `
+    <div class="board-row">
+      <span class="who"><strong>${esc(t.side.toUpperCase())} ${esc(t.symbol)}</strong>
+        <small>${Number(t.shares)} @ ${fmtPrice(t.price)} · ${fmtWhen(t.created_at)}</small></span>
+      <span class="pts">${fmtMoney(t.total)}</span>
+    </div>`).join("");
+
+  main.innerHTML = `
+    ${pageHead("The Compound · The Market", "The Market",
+      "Simulated paper trading on real quotes. Every founder starts with $2,000 in virtual capital — percentage return decides, not account size. No real money, ever.")}
+    ${marketConnected ? "" : `<div class="empty market-offline">
+      <h3>Market data not connected yet</h3>
+      <p>Quotes need a free Twelve Data API key in <code>assets/js/config.js</code>
+      (<code>TWELVE_DATA_API_KEY</code>). Until then, prices are not shown and
+      trading is disabled — nothing here is fabricated. Your portfolio,
+      watchlist, and research below still work.</p></div>`}
+    <div class="grid">
+      <article class="card"><h3>Portfolio Value</h3>
+        <div class="big">${fmtMoney(summary.total)}</div>
+        <p class="note"><span class="${gainClass(summary.returnPercent)}">${fmtPct(summary.returnPercent)}</span>
+          vs ${fmtMoney(summary.start)} start${summary.unpriced
+            ? ` · ${summary.unpriced} holding(s) without a quote yet` : ""}</p></article>
+      <article class="card"><h3>Virtual Cash</h3>
+        <div class="big">${fmtMoney(summary.cash)}</div>
+        <p class="note">Available to trade.</p></article>
+      <article class="card"><h3>Holdings Value</h3>
+        <div class="big">${fmtMoney(summary.holdingsValue)}</div>
+        <p class="note">${holdings.length} position${holdings.length === 1 ? "" : "s"} at latest known quotes.</p></article>
+    </div>
+    <div class="rule"></div>
+    <h3 class="section-title">Quote & Trade</h3>
+    <form id="quote-form" class="card form-card">
+      <label for="quote-symbol">Symbol</label>
+      <div class="trade-row">
+        <input id="quote-symbol" type="text" maxlength="10" required
+          placeholder="e.g. AAPL" autocapitalize="characters" autocomplete="off"
+          ${marketConnected ? "" : "disabled"}>
+        <button class="btn small" type="submit" ${marketConnected ? "" : "disabled"}>Get Quote</button>
+      </div>
+      <p class="form-msg" id="quote-msg" role="status"></p>
+    </form>
+    <div id="quote-slot" style="margin-top:16px"></div>
+    <div class="grid two">
+      <article class="card"><h3>Your Holdings</h3>
+        <div class="board" style="margin-top:14px">
+          ${holdingRows || `<p class="note">No positions yet. Get a quote above and make the first move.</p>`}
+        </div></article>
+      <article class="card"><h3>Brotherhood Returns</h3>
+        <div class="board" style="margin-top:14px">
+          ${comparisonRows || `<p class="note">Comparison loads once supabase/phase3.sql has run.</p>`}
+        </div>
+        <p class="note small">Ranked by % return. Holdings stay private — only totals show.</p></article>
+    </div>
+    <div class="rule"></div>
+    <h3 class="section-title">Watchlist</h3>
+    <article class="card">
+      <div class="board">${watchRows || `<p class="note">Nothing on watch yet.</p>`}</div>
+      <form id="watch-form" class="trade-row" style="margin-top:16px">
+        <input id="watch-symbol" type="text" maxlength="10" required
+          placeholder="Add symbol" autocapitalize="characters" autocomplete="off">
+        <button class="btn small" type="submit">Add</button>
+      </form>
+      <p class="form-msg" id="watch-msg" role="status"></p>
+    </article>
+    <div class="rule"></div>
+    <h3 class="section-title">Research Desk</h3>
+    <form id="research-form" class="card form-card">
+      <div class="form-grid">
+        <div><label for="research-symbol">Symbol</label>
+          <input id="research-symbol" type="text" maxlength="10" required
+            placeholder="e.g. AAPL" autocapitalize="characters" autocomplete="off"></div>
+        <div><label for="research-title">Title</label>
+          <input id="research-title" type="text" maxlength="160" required></div>
+      </div>
+      <label for="research-thesis">Thesis</label>
+      <textarea id="research-thesis" rows="3" maxlength="4000" required
+        placeholder="Why this position, what would change your mind…"></textarea>
+      <label class="check-row"><input type="checkbox" id="research-shared" checked>
+        Share with the group</label>
+      <button class="btn" type="submit">Post Thesis · +10</button>
+      <p class="form-msg" id="research-msg" role="status"></p>
+    </form>
+    <div class="stack" style="margin-top:16px">
+      ${researchCards || `<div class="empty"><h3>No theses yet</h3>
+        <p>First research post earns 10 points and sets the standard.</p></div>`}
+    </div>
+    <div class="rule"></div>
+    <h3 class="section-title">Weekly Review</h3>
+    <article class="card">
+      ${myReview
+        ? `<p class="done-note">Banked for this week · +10 points</p>
+           <p class="note" style="margin-top:8px">Next review opens Monday.</p>`
+        : `<p class="note">Look at your positions, write what you see, bank 10 points. Once per week.</p>
+           <form id="review-form">
+             <label for="review-note">This week's read (optional)</label>
+             <textarea id="review-note" rows="2" maxlength="2000"></textarea>
+             <button class="btn small" type="submit">Submit Weekly Review · +10</button>
+             <p class="form-msg" id="review-msg" role="status"></p>
+           </form>`}
+    </article>
+    <div class="rule"></div>
+    <h3 class="section-title">Transaction History</h3>
+    <article class="card"><div class="board">
+      ${txnRows || `<p class="note">No trades yet. History is permanent and server-recorded.</p>`}
+    </div></article>`;
+
+  const showQuote = async (symbol) => {
+    const slot = $("#quote-slot");
+    slot.innerHTML = `<div class="empty"><h3>Pulling ${esc(symbol)}…</h3>
+      <p>Real quote, real source.</p></div>`;
+    try {
+      const q = await fetchQuote(symbol);
+      marketQuote = q;
+      const holding = holdings.find((h) => h.symbol === symbol) || null;
+      slot.innerHTML = quoteCardHTML(q, holding);
+      const sharesInput = $("#trade-shares");
+      const estimate = $("#trade-estimate");
+      const updateEstimate = () => {
+        const n = Number(sharesInput.value);
+        estimate.textContent = n > 0
+          ? `Estimated total ${fmtMoney(n * q.price)} at ${fmtPrice(q.price)} · cash available ${fmtMoney(summary.cash)}`
+          : "";
+      };
+      sharesInput.addEventListener("input", updateEstimate);
+      updateEstimate();
+      try {
+        const history = await fetchHistory(symbol);
+        const chartSlot = $("#chart-slot");
+        if (chartSlot) {
+          chartSlot.innerHTML = `<h3 style="margin:16px 0 8px">90-Day Close · Twelve Data</h3>` +
+            chartSVG(history);
+        }
+      } catch (e) {
+        const chartSlot = $("#chart-slot");
+        if (chartSlot) chartSlot.innerHTML =
+          `<p class="note small">Price history unavailable right now.</p>`;
+      }
+    } catch (err) {
+      slot.innerHTML = `<div class="empty"><h3>Quote unavailable</h3>
+        <p>${esc(err.message)}</p></div>`;
+    }
+  };
+  main._showQuote = showQuote;
+
+  $("#quote-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const symbol = $("#quote-symbol").value.trim().toUpperCase();
+    if (!validSymbol(symbol)) {
+      setMsg("quote-msg", "Enter a valid ticker symbol.");
+      return;
+    }
+    setMsg("quote-msg", "");
+    await showQuote(symbol);
+  });
+  $("#watch-form").addEventListener("submit", async (e) => {
+    e.preventDefault(); busy(e.target, true); setMsg("watch-msg", "");
+    const symbol = $("#watch-symbol").value.trim().toUpperCase();
+    if (!validSymbol(symbol)) {
+      busy(e.target, false);
+      setMsg("watch-msg", "Enter a valid ticker symbol.");
+      return;
+    }
+    const list = watchlists[0];
+    if (!list) {
+      busy(e.target, false);
+      setMsg("watch-msg", "Watchlist could not be created.");
+      return;
+    }
+    const { error } = await sb.from("watchlist_items")
+      .insert({ watchlist_id: list.id, symbol });
+    busy(e.target, false);
+    if (error) {
+      setMsg("watch-msg", /duplicate|unique/i.test(error.message)
+        ? symbol + " is already on your watchlist." : error.message);
+      return;
+    }
+    toast(symbol + " on watch.");
+    goTo("market");
+  });
+  $("#research-form").addEventListener("submit", async (e) => {
+    e.preventDefault(); busy(e.target, true); setMsg("research-msg", "");
+    const symbol = $("#research-symbol").value.trim().toUpperCase();
+    if (!validSymbol(symbol)) {
+      busy(e.target, false);
+      setMsg("research-msg", "Enter a valid ticker symbol.");
+      return;
+    }
+    const { data, error } = await sb.rpc("create_research", {
+      p_symbol: symbol,
+      p_title: $("#research-title").value.trim(),
+      p_thesis: $("#research-thesis").value.trim(),
+      p_shared: $("#research-shared").checked,
+    });
+    busy(e.target, false);
+    if (error) { setMsg("research-msg", error.message); return; }
+    toast(`Thesis posted · +${data.points} points`);
+    goTo("market");
+  });
+  const reviewForm = $("#review-form");
+  if (reviewForm) {
+    reviewForm.addEventListener("submit", async (e) => {
+      e.preventDefault(); busy(e.target, true); setMsg("review-msg", "");
+      const { data, error } = await sb.rpc("submit_weekly_review",
+        { p_note: $("#review-note").value.trim() || null });
+      busy(e.target, false);
+      if (error) { setMsg("review-msg", error.message); return; }
+      toast(data.already ? data.message
+        : `Weekly review banked · +${data.points} points`);
+      goTo("market");
+    });
+  }
+}
+
+/* ---------------- Game Day (Phase 3) ----------------
+   Schedules/scores: ESPN public scoreboard API — verified
+   CORS-open (Access-Control-Allow-Origin: *) for NBA, NFL,
+   MLB, NHL, NCAA football and men's basketball on 2026-12-16.
+   Events sync into sporting_events via RPC; predictions lock
+   at start; scoring is server-side (10 / 20 / 50). */
+let gameLeagueKey = null;
+
+function espnStatus(type) {
+  const name = (type && type.name) || "";
+  if (type && type.completed) return "final";
+  if (/FINAL/.test(name)) return "final";
+  if (/POSTPONED/.test(name)) return "postponed";
+  if (/CANCELED|CANCELLED/.test(name)) return "cancelled";
+  if (/SCHEDULED/.test(name)) return "scheduled";
+  return "live";
+}
+function etDateString(offsetDays) {
+  const d = new Date(new Date().toLocaleString("en-US",
+    { timeZone: "America/New_York" }));
+  d.setDate(d.getDate() + (offsetDays || 0));
+  return d.toLocaleDateString("en-CA").replace(/-/g, "");
+}
+async function fetchEspnEvents(leagueKey) {
+  const urls = [
+    `https://site.api.espn.com/apis/site/v2/sports/${leagueKey}/scoreboard`,
+    `https://site.api.espn.com/apis/site/v2/sports/${leagueKey}/scoreboard?dates=${etDateString(-1)}`,
+    `https://site.api.espn.com/apis/site/v2/sports/${leagueKey}/scoreboard?dates=${etDateString(0)}`,
+  ];
+  const byId = {};
+  let anyOk = false;
+  for (const url of urls) {
+    try {
+      const res = await fetch(url);
+      if (!res.ok) continue;
+      const data = await res.json();
+      anyOk = true;
+      (data.events || []).forEach((e) => {
+        const comp = (e.competitions || [])[0];
+        if (!comp) return;
+        const home = (comp.competitors || []).find((c) => c.homeAway === "home");
+        const away = (comp.competitors || []).find((c) => c.homeAway === "away");
+        if (!home || !away) return;
+        const status = espnStatus(e.status && e.status.type);
+        const scored = status === "live" || status === "final";
+        byId[e.id] = {
+          provider_key: `espn:${leagueKey}:${e.id}`,
+          home_label: home.team.displayName,
+          away_label: away.team.displayName,
+          home_abbr: home.team.abbreviation || null,
+          away_abbr: away.team.abbreviation || null,
+          starts_at: e.date,
+          status,
+          home_score: scored && home.score != null ? Number(home.score) : null,
+          away_score: scored && away.score != null ? Number(away.score) : null,
+          status_detail: (e.status && e.status.type && e.status.type.detail) || null,
+        };
+      });
+    } catch (err) { /* try next slate */ }
+  }
+  if (!anyOk) throw new Error("ESPN scoreboard unreachable right now");
+  return Object.values(byId);
+}
+function fmtGameTime(ts) {
+  return new Date(ts).toLocaleString("en-US", {
+    timeZone: "America/New_York", weekday: "short", month: "short",
+    day: "numeric", hour: "numeric", minute: "2-digit",
+  }) + " ET";
+}
+
+async function renderGameDay(main) {
+  const [roster, leaguesRes, ledger] = await Promise.all([
+    loadRoster(),
+    sb.from("leagues").select("id, name, provider_key, sports(name)")
+      .eq("active", true).order("name"),
+    loadLedger(1000),
+  ]);
+  if (leaguesRes.error) throw leaguesRes.error;
+  const leagues = (leaguesRes.data || []).filter((l) => l.provider_key);
+  const nameOf = (id) => {
+    const m = roster.find((x) => x.user_id === id);
+    return m ? m.name : "A founder";
+  };
+
+  if (!leagues.length) {
+    main.innerHTML = `
+      ${pageHead("The Compound · Game Day", "Game Day",
+        "Real schedules, predictions that lock at game time, scored 10 / 20 / 50.")}
+      <div class="empty"><h3>Leagues not seeded yet</h3>
+      <p>Game Day lights up once supabase/phase3.sql has run — it seeds
+      NBA, NFL, MLB, NHL, and NCAA leagues. No invented schedules here.</p></div>`;
+    return;
+  }
+  if (!gameLeagueKey || !leagues.some((l) => l.provider_key === gameLeagueKey)) {
+    const nba = leagues.find((l) => l.provider_key === "basketball/nba");
+    gameLeagueKey = (nba || leagues[0]).provider_key;
+  }
+  const league = leagues.find((l) => l.provider_key === gameLeagueKey);
+
+  // Fetch + sync real events; failure is honest, DB copy still shows.
+  let syncNote = "";
+  try {
+    const events = await fetchEspnEvents(gameLeagueKey);
+    if (events.length) {
+      const { error } = await sb.rpc("sync_events", {
+        p_league_key: gameLeagueKey,
+        p_events: events.map(({ status_detail, ...rest }) => rest),
+      });
+      if (error) throw error;
+    }
+    syncNote = "Schedules and scores via ESPN · synced just now";
+  } catch (err) {
+    syncNote = "ESPN unreachable right now — showing last synced games. " +
+      (err.message || "");
+  }
+
+  const since = new Date(Date.now() - 2 * 86400000).toISOString();
+  const eventsRes = await sb.from("sporting_events").select("*")
+    .eq("league_id", league.id).gte("starts_at", since)
+    .order("starts_at", { ascending: true }).limit(60);
+  if (eventsRes.error) throw eventsRes.error;
+  let events = eventsRes.data || [];
+
+  const loadPicks = async () => {
+    const [predRes, resultRes] = await Promise.all([
+      sb.from("predictions").select("*").eq("group_id", groupId())
+        .order("created_at", { ascending: false }).limit(200),
+      sb.from("prediction_results").select("*").limit(500),
+    ]);
+    if (predRes.error) throw predRes.error;
+    return {
+      predictions: predRes.data || [],
+      results: resultRes.data || [],
+    };
+  };
+  let { predictions, results } = await loadPicks();
+  const resultByPrediction = {};
+  results.forEach((r) => { resultByPrediction[r.prediction_id] = r; });
+
+  // Auto-settle finals that still have unscored group picks.
+  const unsettledFinals = events.filter((e) =>
+    e.status === "final" && e.home_score != null && e.away_score != null &&
+    predictions.some((p) => p.event_id === e.id && !resultByPrediction[p.id]));
+  let settledPoints = 0;
+  for (const e of unsettledFinals) {
+    try {
+      const { data, error } = await sb.rpc("settle_event", {
+        p_event_id: e.id,
+        p_home_score: e.home_score,
+        p_away_score: e.away_score,
+      });
+      if (!error && data) settledPoints += data.my_points || 0;
+    } catch (err) { /* next load retries */ }
+  }
+  if (unsettledFinals.length) {
+    ({ predictions, results } = await loadPicks());
+    results.forEach((r) => { resultByPrediction[r.prediction_id] = r; });
+    if (settledPoints > 0) {
+      setTimeout(() => toast(`Game Day settled · +${settledPoints} points`), 350);
+    }
+  }
+
+  const myPick = {};
+  const picksByEvent = {};
+  predictions.forEach((p) => {
+    (picksByEvent[p.event_id] = picksByEvent[p.event_id] || []).push(p);
+    if (p.user_id === currentUser.id) myPick[p.event_id] = p;
+  });
+
+  const leagueChips = leagues.map((l) =>
+    `<button class="chip${l.provider_key === gameLeagueKey ? " on" : ""}"
+      data-action="gameday-league" data-key="${esc(l.provider_key)}">${esc(l.name)}</button>`
+  ).join("");
+
+  const gameCard = (e) => {
+    const locked = new Date(e.starts_at) <= new Date() || e.status !== "scheduled";
+    const mine = myPick[e.id];
+    const result = mine ? resultByPrediction[mine.id] : null;
+    const groupPicks = (picksByEvent[e.id] || []).filter(
+      (p) => locked || p.user_id === currentUser.id);
+    const pickLabel = (p) => {
+      const team = p.picked_side === "home" ? e.home_label : e.away_label;
+      const score = p.predicted_home_score != null
+        ? ` · ${p.predicted_away_score}–${p.predicted_home_score}` : "";
+      const r = resultByPrediction[p.id];
+      return `${esc(nameOf(p.user_id))}: ${esc(team)}${score}` +
+        (r ? ` · <strong>${r.points_awarded} pts</strong>` : "");
+    };
+    const scoreLine = e.status === "final" || e.status === "live"
+      ? `<div class="game-score">${esc(e.away_label)} <strong>${e.away_score ?? "—"}</strong>
+           @ ${esc(e.home_label)} <strong>${e.home_score ?? "—"}</strong>
+           <span class="tag ${e.status === "live" ? "gold" : "dim"}">${e.status === "live" ? "Live" : "Final"}</span></div>`
+      : `<div class="game-score">${esc(e.away_label)} @ ${esc(e.home_label)}</div>`;
+    return `<article class="card game-card" data-game="${e.id}">
+      ${scoreLine}
+      <p class="note small">${fmtGameTime(e.starts_at)}${locked && e.status === "scheduled"
+        ? " · picks locked" : ""}</p>
+      ${groupPicks.length
+        ? `<div class="pick-list">${groupPicks.map((p) =>
+            `<div class="note small">${pickLabel(p)}</div>`).join("")}</div>`
+        : locked ? `<p class="note small">No picks were made on this one.</p>` : ""}
+      ${result ? `<p class="done-note">Your pick scored ${result.points_awarded} points</p>` : ""}
+      ${!locked ? `
+      <div class="pick-row" data-pick-row="${e.id}" data-selected="${mine ? mine.picked_side : ""}">
+        <button class="chip pick-btn${mine && mine.picked_side === "away" ? " on" : ""}"
+          data-action="pick-side" data-side="away">${esc(e.away_label)}</button>
+        <button class="chip pick-btn${mine && mine.picked_side === "home" ? " on" : ""}"
+          data-action="pick-side" data-side="home">${esc(e.home_label)}</button>
+      </div>
+      <div class="pick-scores">
+        <div><label>Away score (optional)</label>
+          <input type="number" min="0" data-pred-away="${e.id}"
+            value="${mine && mine.predicted_away_score != null ? mine.predicted_away_score : ""}"></div>
+        <div><label>Home score (optional)</label>
+          <input type="number" min="0" data-pred-home="${e.id}"
+            value="${mine && mine.predicted_home_score != null ? mine.predicted_home_score : ""}"></div>
+        <button class="btn small" data-action="save-prediction" data-id="${e.id}">
+          ${mine ? "Update Pick" : "Lock In Pick"}</button>
+      </div>
+      <p class="note small">Winner 10 · margin within 5 = 20 · exact score 50. Locks at start.</p>`
+      : ""}
+    </article>`;
+  };
+
+  const now = new Date();
+  const upcoming = events.filter((e) =>
+    e.status === "scheduled" && new Date(e.starts_at) > now);
+  const live = events.filter((e) => e.status === "live");
+  const finals = events.filter((e) => e.status === "final")
+    .sort((a, b) => new Date(b.starts_at) - new Date(a.starts_at));
+  const other = events.filter((e) =>
+    !upcoming.includes(e) && !live.includes(e) && !finals.includes(e));
+
+  // Game Day leaderboard from the ledger (prediction categories).
+  const pickTypes = ["correct_winner", "winner_margin_within_5", "exact_score"];
+  const pickTotals = {};
+  roster.forEach((m) => { pickTotals[m.user_id] = 0; });
+  ledger.filter((r) => pickTypes.includes(r.activity_type))
+    .forEach((r) => { pickTotals[r.user_id] = (pickTotals[r.user_id] || 0) + r.points; });
+  const pickBoard = roster
+    .map((m) => ({ ...m, points: pickTotals[m.user_id] || 0 }))
+    .sort((a, b) => b.points - a.points);
+  const pickRows = pickBoard.map((m, i) => `
+    <div class="board-row${i === 0 && m.points > 0 ? " first" : ""}${m.user_id === currentUser.id ? " me" : ""}">
+      <span class="rank">${i + 1}</span><span class="who">${esc(m.name)}</span>
+      <span class="pts">${m.points} pts</span></div>`).join("");
+
+  // My prediction history (all leagues, most recent first).
+  const eventById = {};
+  events.forEach((e) => { eventById[e.id] = e; });
+  const myHistory = predictions
+    .filter((p) => p.user_id === currentUser.id)
+    .slice(0, 15)
+    .map((p) => {
+      const e = eventById[p.event_id];
+      const r = resultByPrediction[p.id];
+      const label = e
+        ? `${e.away_label} @ ${e.home_label}`
+        : "Earlier game";
+      const picked = e
+        ? (p.picked_side === "home" ? e.home_label : e.away_label)
+        : p.picked_side;
+      return `<div class="board-row">
+        <span class="who"><strong>${esc(label)}</strong>
+          <small>Picked ${esc(picked)}${p.predicted_home_score != null
+            ? ` · ${p.predicted_away_score}–${p.predicted_home_score}` : ""} · ${fmtWhen(p.created_at)}</small></span>
+        <span class="pts">${r ? r.points_awarded + " pts" : "pending"}</span></div>`;
+    }).join("");
+
+  const section = (title, list, emptyText) => `
+    <div class="rule"></div>
+    <h3 class="section-title">${title}</h3>
+    ${list.length
+      ? `<div class="stack">${list.map(gameCard).join("")}</div>`
+      : `<div class="empty"><h3>Nothing here yet</h3><p>${emptyText}</p></div>`}`;
+
+  main.innerHTML = `
+    ${pageHead("The Compound · Game Day", "Game Day",
+      "Real schedules, predictions that lock at game time, scored 10 / 20 / 50. No invented scores, ever.")}
+    <div class="period-row">${leagueChips}</div>
+    <p class="note small">${esc(syncNote)}</p>
+    <article class="card" style="margin-top:16px"><h3>Game Day Board</h3>
+      <div class="board" style="margin-top:14px">${pickRows}</div>
+      <p class="note small">Prediction points only, all-time, from the League ledger.</p>
+    </article>
+    ${live.length ? section("Live Now", live, "") : ""}
+    ${section("Upcoming — Make Your Picks", upcoming,
+      "No upcoming " + esc(league.name) + " games on the synced slate. Check another league.")}
+    ${section("Finals", finals.slice(0, 12),
+      "No recent finals synced for " + esc(league.name) + " yet.")}
+    ${other.length ? section("Postponed / Locked", other, "") : ""}
+    <div class="rule"></div>
+    <h3 class="section-title">Your Prediction History</h3>
+    <article class="card"><div class="board">
+      ${myHistory || `<p class="note">No picks yet. First correct winner banks 10.</p>`}
+    </div></article>`;
+}
+
 /* ---------------- shared actions (event delegation) ---------------- */
 document.addEventListener("click", async (e) => {
   const btn = e.target.closest("[data-action]");
@@ -1093,6 +1962,142 @@ document.addEventListener("click", async (e) => {
     if (action === "toggle-comments") {
       const panel = $("#comments-" + btn.dataset.id);
       if (panel) panel.classList.toggle("hidden");
+      return;
+    }
+
+    if (action === "quote-symbol") {
+      const main = $("#main");
+      const input = $("#quote-symbol");
+      if (input) input.value = btn.dataset.symbol;
+      if (main && main._showQuote) {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+        await main._showQuote(btn.dataset.symbol);
+      }
+      return;
+    }
+
+    if (action === "trade") {
+      if (!marketQuote) { toast("Get a quote first.", false); return; }
+      const sharesInput = $("#trade-shares");
+      const shares = Number(sharesInput && sharesInput.value);
+      if (!shares || shares <= 0) {
+        toast("Enter how many shares.", false);
+        return;
+      }
+      const side = btn.dataset.side;
+      const total = shares * marketQuote.price;
+      const ok = window.confirm(
+        `${side === "buy" ? "Buy" : "Sell"} ${shares} share(s) of ` +
+        `${marketQuote.symbol} at ${fmtPrice(marketQuote.price)} ` +
+        `(est. ${fmtMoney(total)})? Paper trade — virtual capital only.`);
+      if (!ok) return;
+      if (!btn.dataset.idempotency) {
+        btn.dataset.idempotency = (window.crypto && crypto.randomUUID)
+          ? crypto.randomUUID()
+          : "trade-" + Date.now() + "-" + Math.random().toString(36).slice(2);
+      }
+      btn.disabled = true;
+      const { data, error } = await sb.rpc("execute_trade", {
+        p_symbol: marketQuote.symbol,
+        p_side: side,
+        p_shares: shares,
+        p_price: marketQuote.price,
+        p_price_as_of: marketQuote.asOf,
+        p_idempotency_key: btn.dataset.idempotency,
+      });
+      if (error) throw error;
+      toast(data.already ? data.message
+        : `${side === "buy" ? "Bought" : "Sold"} ${Number(data.shares)} ` +
+          `${data.symbol} · cash ${fmtMoney(data.cash_balance)}`);
+      goTo("market");
+      return;
+    }
+
+    if (action === "watch-add-symbol") {
+      const symbol = btn.dataset.symbol;
+      btn.disabled = true;
+      const { data: lists } = await sb.from("watchlists").select("id")
+        .eq("user_id", currentUser.id).order("created_at").limit(1);
+      let listId = lists && lists[0] && lists[0].id;
+      if (!listId) {
+        const { data: created, error } = await sb.from("watchlists")
+          .insert({ user_id: currentUser.id, name: "Watchlist" })
+          .select("id").single();
+        if (error) throw error;
+        listId = created.id;
+      }
+      const { error } = await sb.from("watchlist_items")
+        .insert({ watchlist_id: listId, symbol });
+      if (error && !/duplicate|unique/i.test(error.message)) throw error;
+      toast(symbol + " on watch.");
+      goTo("market");
+      return;
+    }
+
+    if (action === "watch-remove") {
+      const { error } = await sb.from("watchlist_items")
+        .delete().eq("id", btn.dataset.id);
+      if (error) throw error;
+      goTo("market");
+      return;
+    }
+
+    if (action === "toggle-research-shared") {
+      const { error } = await sb.from("investment_research")
+        .update({ shared: btn.dataset.shared !== "true",
+                  updated_at: new Date().toISOString() })
+        .eq("id", btn.dataset.id).eq("author_id", currentUser.id);
+      if (error) throw error;
+      goTo("market");
+      return;
+    }
+
+    if (action === "delete-research") {
+      const { error } = await sb.from("investment_research").delete()
+        .eq("id", btn.dataset.id).eq("author_id", currentUser.id);
+      if (error) throw error;
+      toast("Thesis deleted.");
+      goTo("market");
+      return;
+    }
+
+    if (action === "gameday-league") {
+      gameLeagueKey = btn.dataset.key;
+      goTo("gameday");
+      return;
+    }
+
+    if (action === "pick-side") {
+      const row = btn.closest("[data-pick-row]");
+      if (!row) return;
+      row.dataset.selected = btn.dataset.side;
+      row.querySelectorAll(".pick-btn").forEach((b) =>
+        b.classList.toggle("on", b === btn));
+      return;
+    }
+
+    if (action === "save-prediction") {
+      const eventId = btn.dataset.id;
+      const row = document.querySelector(`[data-pick-row="${eventId}"]`);
+      const side = row && row.dataset.selected;
+      if (!side) { toast("Pick a winner first.", false); return; }
+      const awayVal = document.querySelector(`[data-pred-away="${eventId}"]`).value;
+      const homeVal = document.querySelector(`[data-pred-home="${eventId}"]`).value;
+      const hasAway = awayVal !== "", hasHome = homeVal !== "";
+      if (hasAway !== hasHome) {
+        toast("Predicted score needs both teams, or neither.", false);
+        return;
+      }
+      btn.disabled = true;
+      const { error } = await sb.rpc("submit_prediction", {
+        p_event_id: eventId,
+        p_picked_side: side,
+        p_predicted_home_score: hasHome ? Number(homeVal) : null,
+        p_predicted_away_score: hasAway ? Number(awayVal) : null,
+      });
+      if (error) throw error;
+      toast("Pick locked in. Good luck.");
+      goTo("gameday");
       return;
     }
 

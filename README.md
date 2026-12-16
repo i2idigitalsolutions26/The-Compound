@@ -80,6 +80,85 @@ the Management API) after `schema.sql`. Idempotent — safe to
 re-run. No new keys or config; deploy the updated frontend as
 usual (assets are cache-busted with `?v=2`).
 
+## What Phase 3 includes
+
+- **The Market** — simulated paper trading on real quotes.
+  Portfolio (cash from the $2,000 start, holdings with average
+  cost, market value, unrealized P/L, total value, % return),
+  buy/sell with order review, permanent transaction history,
+  watchlists, investment research theses (10 points each,
+  server-awarded), a weekly stock review (10 points once per
+  ISO week), and a brotherhood comparison ranked by % return
+  (names + totals only — holdings stay private). Trades execute
+  through the `execute_trade` security-definer RPC, which
+  re-validates cash/shares/quantity server-side and is
+  idempotent per submission key.
+- **Game Day** — real schedules and scores from ESPN's public
+  scoreboard API (NBA, NFL, MLB, NHL, NCAA football and men's
+  basketball seeded; the league selector is driven by the
+  `leagues` table, so leagues can be added/deactivated without
+  code changes). Predictions pick a winner with optional
+  predicted score, lock at game start (RPC + RLS), can be
+  edited before lock, and score server-side: correct winner
+  10, margin within 5 = 20 total, exact score 50 total,
+  highest only. Finals settle automatically when a member
+  opens Game Day. Prediction history and a Game Day board
+  (prediction points from the League ledger) included.
+- **Dashboard** — portfolio card now shows real total value
+  and % return from holdings at latest known quotes (labeled
+  with quote as-of time; unpriced holdings flagged, never
+  silently valued), plus an upcoming-games mini-list.
+- **Integrity** (`supabase/phase3.sql`) — clients cannot write
+  portfolios, holdings, transactions, predictions, research,
+  reviews, events, or the quote cache directly; everything
+  goes through RPCs. New achievements: First Position, Thesis
+  Posted, Exact Call.
+
+### Market data — honest sourcing notes
+
+Checked 2026-12-16 from the browser's perspective:
+
+- **Stooq** quote/history CSV: now behind a JavaScript
+  bot-verification wall and sends no CORS headers — unusable
+  client-side.
+- **Yahoo Finance** chart API and **Nasdaq** quote API: return
+  real data to curl but send no `Access-Control-Allow-Origin`
+  header, so browsers block the fetch.
+- **Twelve Data** (twelvedata.com): verified CORS-open
+  (`Access-Control-Allow-Origin: *`) with working `quote`,
+  `time_series`, and `symbol_search` endpoints. This is the
+  Market's quote source. It needs a **free API key**: register
+  at twelvedata.com, then paste the key into
+  `assets/js/config.js` as `TWELVE_DATA_API_KEY`. The free
+  tier's limits are plenty for three founders. The key is
+  frontend-visible by design of the free tier and only reads
+  public market data.
+- **Without a key**, The Market shows an honest "market data
+  not connected" state: no prices are shown, trading is
+  disabled, and portfolio/watchlist/research still work from
+  last cached quotes (labeled cached/stale). Prices are never
+  fabricated.
+- Quotes are **delayed/latest**, labeled with source and
+  as-of time everywhere they appear — not a live tick feed.
+- Known trust limit: the trade price comes from the client's
+  quote fetch. The RPC re-validates cash, shares, quantity,
+  and quote freshness server-side, but cannot re-price
+  without a server-side market-data call. Acceptable for
+  three founders; Phase 5 hardening could re-price via an
+  Edge Function. Likewise, final scores are reported by the
+  member whose Game Day load settles the event (fetched from
+  ESPN client-side); the RPC validates lock/final state and
+  awards exactly once.
+
+### Phase 3 setup
+
+1. Run `supabase/phase3.sql` once (SQL Editor or Management
+   API) after `schema.sql` + `phase2.sql`. Idempotent.
+2. Add the free Twelve Data key to `assets/js/config.js`
+   (`TWELVE_DATA_API_KEY`) to turn on quotes and trading.
+3. Deploy the updated frontend as usual (assets cache-busted
+   with `?v=4`).
+
 ## Setup (one time)
 
 1. **Create the Supabase project.** supabase.com → New project → name it
@@ -123,8 +202,10 @@ usual (assets are cache-busted with `?v=2`).
 - **Phase 2 — Core** *(built)*: Dashboard feed/comments/reactions, The
   Grind goals and streaks, Faith daily Scripture/journals/prayers, The
   League point ledger and championship board.
-- **Phase 3 — Competition**: The Market paper trading on real prices,
-  Game Day schedules and lock-at-start predictions scored 10/20/50.
+- **Phase 3 — Competition** *(built)*: The Market paper trading on
+  real quotes (Twelve Data; honest unavailable state without a
+  key), Game Day ESPN schedules and lock-at-start predictions
+  scored 10/20/50.
 - **Phase 4 — Creative**: Release Radar, The Studio uploads/playback,
   Business ventures/milestones, Live events.
 - **Phase 5 — Polish**: notifications, admin controls (The Office),
