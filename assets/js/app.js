@@ -357,6 +357,33 @@ async function fetchScripture() {
   };
   return scriptureCache;
 }
+function chapterRefOf(reference) {
+  return reference.replace(/:\d+.*$/, "").trim();
+}
+function verseNumOf(reference) {
+  const m = reference.match(/:(\d+)/);
+  return m ? Number(m[1]) : null;
+}
+let chapterCache = null;
+async function fetchChapter(reference) {
+  const chapterRef = chapterRefOf(reference);
+  if (chapterCache && chapterCache.chapterRef === chapterRef) return chapterCache;
+  const res = await fetch(
+    "https://bible-api.com/" + encodeURIComponent(chapterRef) + "?translation=web");
+  if (!res.ok) throw new Error("Scripture source unavailable (" + res.status + ")");
+  const data = await res.json();
+  if (!data.verses || !data.verses.length) throw new Error("Scripture source returned no chapter");
+  chapterCache = {
+    chapterRef,
+    reference: data.reference || chapterRef,
+    translation: data.translation_name || "World English Bible",
+    verses: data.verses.map((v) => ({
+      verse: v.verse,
+      text: String(v.text || "").trim().replace(/\s+/g, " "),
+    })),
+  };
+  return chapterCache;
+}
 async function scriptureDoneToday() {
   const { data } = await sb.from("scripture_completions")
     .select("id").eq("user_id", currentUser.id)
@@ -374,7 +401,9 @@ function scriptureCardHTML(verse, done, compact) {
     ${done
       ? `<div class="done-note">Completed today · +10 points banked</div>`
       : `<button class="btn small" data-action="complete-scripture">Mark Complete · +10</button>`}
+    <button class="btn ghost small" data-action="read-chapter">Read Full Chapter · ${esc(chapterRefOf(verse.reference))}</button>
     ${compact ? `<button class="btn ghost small" data-action="goto" data-target="faith">Open Faith</button>` : ""}
+    <div class="chapter-reader hidden" data-chapter-reader></div>
   </article>`;
 }
 
@@ -968,6 +997,37 @@ document.addEventListener("click", async (e) => {
       if (data.already) toast(data.message || "Already completed.");
       else toast(`+${data.points} points${data.streak_bonus ? ` · +${data.streak_bonus} streak bonus` : ""} · ${data.current_streak}-day streak`);
       goTo(activeSection);
+      return;
+    }
+
+    if (action === "read-chapter") {
+      const card = btn.closest(".scripture-card");
+      const reader = card ? card.querySelector("[data-chapter-reader]") : null;
+      if (!reader) return;
+      if (!reader.classList.contains("hidden")) {
+        reader.classList.add("hidden");
+        btn.textContent = btn.dataset.label || btn.textContent;
+        return;
+      }
+      btn.dataset.label = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "Loading chapter…";
+      try {
+        const verse = await fetchScripture();
+        const chapter = await fetchChapter(verse.reference);
+        const todayVerse = verseNumOf(verse.reference);
+        reader.innerHTML = `
+          <div class="chapter-head">${esc(chapter.reference)} · ${esc(chapter.translation)} (public domain)</div>
+          <div class="chapter-body">${chapter.verses.map((v) =>
+            `<p class="${v.verse === todayVerse ? "today-verse" : ""}"><sup>${v.verse}</sup> ${esc(v.text)}</p>`).join("")}</div>`;
+        reader.classList.remove("hidden");
+        btn.textContent = "Hide Chapter";
+      } catch (e) {
+        reader.innerHTML = `<p class="note">The full chapter couldn't be reached from its source just now. No placeholder text — try again in a bit.</p>`;
+        reader.classList.remove("hidden");
+        btn.textContent = btn.dataset.label;
+      }
+      btn.disabled = false;
       return;
     }
 
