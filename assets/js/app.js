@@ -23,9 +23,10 @@ const SECTIONS = [
   { id: "challenge",    label: "The Challenge",phase: 3, blurb: "The Compound Challenge: check in your workout, protect the streak, climb the board." },
   { id: "business",     label: "Business",     phase: 4, blurb: "Ventures, milestones, and practical accountability for building something real." },
   { id: "league",       label: "The League",   phase: 2, blurb: "One championship board: Overall Compound Standings (points, stock performance, consistency), every leaderboard, achievements, and the permanent point ledger." },
+  { id: "profile",      label: "My Jersey",    phase: 5, blurb: "Your jersey number, Compound avatar creator, and earned position on the promotion ladder: Rookie to Legend." },
   { id: "live",         label: "Live",         phase: 4, blurb: "Scheduled sessions, watch parties, and shared experiences with RSVPs." },
 ];
-const LIVE_SECTIONS = ["dashboard", "market", "gameday", "season", "grind", "faith", "challenge", "business", "league", "live"];
+const LIVE_SECTIONS = ["dashboard", "market", "gameday", "season", "grind", "faith", "challenge", "business", "league", "profile", "live"];
 
 const $ = (sel) => document.querySelector(sel);
 const cfg = window.COMPOUND_CONFIG || {};
@@ -138,6 +139,7 @@ async function afterAuth() {
   currentMembership = membership;
   if (membership) {
     await checkSeasonAccess();
+    await loadIdentityRoster(true);
     renderShell();
   }
   else showEntry("join-card");
@@ -241,8 +243,7 @@ async function checkSeasonAccess() {
 function renderShell() {
   $("#entry").classList.add("hidden");
   $("#shell").classList.remove("hidden");
-  $("#member-name").textContent = myName();
-  $("#member-role").textContent = roleLabel(currentMembership && currentMembership.role);
+  renderShellIdentity();
 
   const side = $("#side-nav"), bottom = $("#bottom-nav");
   side.innerHTML = ""; bottom.innerHTML = "";
@@ -279,6 +280,7 @@ function goTo(id) {
     challenge: renderChallenge,
     business: renderBusiness,
     league: renderLeague,
+    profile: renderProfile,
     live: renderLive,
   }[id];
   if (!render) {
@@ -317,11 +319,18 @@ async function loadRoster() {
     .eq("group_id", groupId())
     .order("joined_at", { ascending: true });
   if (error) throw error;
-  return (data || []).map((m) => ({
-    user_id: m.user_id,
-    role: m.role,
-    name: (m.profiles && m.profiles.display_name) || "Founder",
-  }));
+  if (!Object.keys(identityByUser).length) await loadIdentityRoster(false);
+  return (data || []).map((m) => {
+    const ident = identityOf(m.user_id,
+      (m.profiles && m.profiles.display_name) || "Founder");
+    return {
+      ...ident,
+      user_id: m.user_id,
+      role: m.role,
+      name: ident.display_name
+        || (m.profiles && m.profiles.display_name) || "Founder",
+    };
+  });
 }
 async function loadLedger(limit) {
   const { data, error } = await sb.from("point_ledger")
@@ -355,6 +364,7 @@ const ACTIVITY_LABELS = {
   exchange_hold_30: "The Exchange", exchange_profit_5: "The Exchange",
   exchange_profit_10: "The Exchange", exchange_cycle_bonus: "The Exchange",
   exchange_redemption: "The Exchange", admin_adjustment: "Admin correction",
+  rank_promotion: "Promotion",
 };
 const EXCHANGE_ACTIVITY_LABELS = {
   exchange_welcome: "Exchange welcome grant",
@@ -494,6 +504,8 @@ function feedHTML(bundle, roster) {
     const m = roster.find((x) => x.user_id === id);
     return m ? m.name : "A founder";
   };
+  const identOf = (id) => roster.find((x) => x.user_id === id)
+    || identityOf(id, nameOf(id));
   if (!bundle.feed.length) {
     return `<div class="empty"><h3>The feed is quiet — for now</h3>
       <p>Complete a goal in The Grind or today's Scripture in Faith and it lands here for the brotherhood. Real activity only, nothing staged.</p></div>`;
@@ -508,10 +520,13 @@ function feedHTML(bundle, roster) {
         data-id="${item.id}" data-reaction="${key}">${label}${count ? " · " + count : ""}</button>`;
     }).join("");
     const commentRows = itemComments.map((c) => `
-      <div class="comment"><strong>${esc(nameOf(c.author_id))}</strong>
+      <div class="comment">${memberButton(identOf(c.author_id), "xs")}<strong>${esc(nameOf(c.author_id))}</strong>
       <span>${esc(c.body)}</span><time>${fmtWhen(c.created_at)}</time></div>`).join("");
+    const actor = identOf(item.actor_id);
     return `<article class="card feed-item">
-      <div class="feed-head"><strong>${esc(item.headline)}</strong>
+      <div class="feed-head">${memberButton(actor, "sm")}
+      <span class="feed-head-text"><strong>${esc(item.headline)}</strong>
+      <small>${esc(memberIdentityLine(actor))}</small></span>
       <time>${fmtWhen(item.created_at)}</time></div>
       ${item.body ? `<p class="note">${esc(item.body)}</p>` : ""}
       <div class="feed-actions">${reactionBtns}
@@ -528,6 +543,609 @@ function feedHTML(bundle, roster) {
     </article>`;
   }).join("");
 }
+
+/* ---------------- Member identity + promotion ladder ----------------
+   Compound-unique layered avatar creator (primary): skin tone,
+   hairstyle, facial hair, numbered jersey, accessories, and
+   background, stored as JSON and rendered as inline SVG — no
+   external assets. Photo upload is optional/secondary. Rank is
+   earned server-side and locked at the highest level reached. */
+const ACCENT_COLORS = [
+  ["#B89A70", "Antique Gold"], ["#8A3249", "Burgundy Bright"],
+  ["#6B2638", "Atlanta Burgundy"], ["#F5F1E9", "Warm Ivory"],
+  ["#A8A29E", "Stone Gray"], ["#B08D57", "Copper"],
+];
+const SKIN_TONES = [
+  ["tone_1", "#F1C27D"], ["tone_2", "#E0AC69"], ["tone_3", "#C68642"],
+  ["tone_4", "#8D5524"], ["tone_5", "#6B3F1D"], ["tone_6", "#4A2A14"],
+];
+const HAIRSTYLES = [
+  ["bald", "Bald"], ["buzz", "Buzz"], ["waves", "Waves"],
+  ["twists", "Twists"], ["locs", "Locs"], ["afro", "Afro"],
+  ["fade", "Fade"],
+];
+const FACIAL_HAIR = [
+  ["none", "Clean"], ["beard", "Beard"], ["goatee", "Goatee"],
+  ["mustache", "Mustache"],
+];
+const JERSEY_STYLES = [
+  ["burgundy", "Burgundy"], ["black", "Black"],
+  ["gold", "Gold"], ["ivory", "Ivory"],
+];
+const AVATAR_ACCESSORIES = [
+  ["chain", "Chain"], ["cap", "Cap"], ["shades", "Shades"],
+  ["earrings", "Earrings"],
+];
+const AVATAR_BACKGROUNDS = [
+  ["seal", "Heritage Seal"], ["skyline", "Skyline"],
+  ["court", "Court"], ["columns", "Columns"], ["plain", "Plain"],
+];
+const DEFAULT_AVATAR_CONFIG = {
+  skin_tone: "tone_4", hairstyle: "twists", facial_hair: "beard",
+  jersey_style: "burgundy", accessories: [], background: "seal",
+};
+let identityByUser = {};
+let identityLadder = [];
+let signedAvatarUrls = {};
+let profileDraft = null;
+let adminIdentityTarget = null;
+
+function avatarConfigOf(m) {
+  const cfg = (m && m.avatar_config) || {};
+  return {
+    ...DEFAULT_AVATAR_CONFIG, ...cfg,
+    accessories: Array.isArray(cfg.accessories) ? cfg.accessories : [],
+  };
+}
+function identityOf(userId, fallbackName) {
+  return identityByUser[userId] || {
+    user_id: userId, display_name: fallbackName || "Founder",
+    jersey_number: null, accent_color: "#B89A70",
+    avatar_config: { ...DEFAULT_AVATAR_CONFIG }, avatar_path: null,
+    rank_name: "Rookie", highest_rank_level: 0, is_founder: false,
+  };
+}
+function jerseyLabel(m) {
+  return m && m.jersey_number != null ? "#" + m.jersey_number : "No # yet";
+}
+function rankLabel(m) {
+  return (m && m.rank_name) || "Rookie";
+}
+
+function avatarSVG(m) {
+  const cfg = avatarConfigOf(m);
+  const skin = (SKIN_TONES.find(([k]) => k === cfg.skin_tone)
+    || SKIN_TONES[3])[1];
+  const accent = (m && m.accent_color) || "#B89A70";
+  const jersey = {
+    burgundy: ["#6B2638", "#F5F1E9", "#B89A70"],
+    black: ["#171717", "#F5F1E9", "#B89A70"],
+    gold: ["#B89A70", "#171717", "#6B2638"],
+    ivory: ["#F5F1E9", "#6B2638", "#B89A70"],
+  }[cfg.jersey_style] || ["#6B2638", "#F5F1E9", "#B89A70"];
+  const hair = "#14100d";
+  const num = m && m.jersey_number != null ? String(m.jersey_number) : "TC";
+  const acc = new Set(cfg.accessories);
+
+  let bg = `<rect width="100" height="100" fill="#1c1c1c"/>`;
+  if (cfg.background === "seal") {
+    bg += `<circle cx="50" cy="46" r="38" fill="none" stroke="${accent}" stroke-width="1.6" opacity=".75"/>
+      <circle cx="50" cy="46" r="32" fill="none" stroke="${accent}" stroke-width=".8" opacity=".5"/>
+      <path d="M42 24v44M50 24v44M58 24v44" stroke="${accent}" stroke-width="2.4" opacity=".28"/>`;
+  } else if (cfg.background === "skyline") {
+    bg += `<g fill="#292929"><rect x="2" y="38" width="13" height="62"/><rect x="17" y="24" width="11" height="76"/><rect x="72" y="30" width="12" height="70"/><rect x="86" y="44" width="12" height="56"/></g>
+      <g fill="${accent}" opacity=".8"><rect x="20" y="30" width="2.4" height="3"/><rect x="24" y="38" width="2.4" height="3"/><rect x="76" y="38" width="2.4" height="3"/><rect x="6" y="46" width="2.4" height="3"/><rect x="90" y="52" width="2.4" height="3"/></g>
+      <circle cx="50" cy="18" r="7" fill="${accent}" opacity=".85"/>`;
+  } else if (cfg.background === "court") {
+    bg += `<rect width="100" height="100" fill="#3a1620"/>
+      <circle cx="50" cy="52" r="30" fill="none" stroke="#F5F1E9" stroke-width="1.4" opacity=".55"/>
+      <path d="M0 52h100M50 0v100" stroke="#F5F1E9" stroke-width="1.2" opacity=".4"/>`;
+  } else if (cfg.background === "columns") {
+    bg += `<g fill="${accent}" opacity=".22"><rect x="12" y="0" width="7" height="100"/><rect x="30" y="0" width="7" height="100"/><rect x="63" y="0" width="7" height="100"/><rect x="81" y="0" width="7" height="100"/></g>`;
+  }
+
+  let hairSVG = "";
+  if (cfg.hairstyle === "bald") {
+    hairSVG = `<path d="M40 24a13 10 0 0 1 12-5" fill="none" stroke="#ffffff" stroke-width="2" opacity=".28" stroke-linecap="round"/>`;
+  } else if (cfg.hairstyle === "buzz") {
+    hairSVG = `<path d="M33 36a17 19 0 0 1 34 0l-2-9a16 13 0 0 0-30 0z" fill="${hair}"/>`;
+  } else if (cfg.hairstyle === "waves") {
+    hairSVG = `<path d="M32 38a18 20 0 0 1 36 0l-3-12a17 14 0 0 0-30 0z" fill="${hair}"/>
+      <path d="M38 27q6-4 12 0t12 0M39 32q5-3 11 0t11 0" fill="none" stroke="#3a2c22" stroke-width="1.6"/>`;
+  } else if (cfg.hairstyle === "fade") {
+    hairSVG = `<path d="M34 34a16 18 0 0 1 32 0l-2-13a15 12 0 0 0-28 0z" fill="${hair}"/>
+      <path d="M33 34v8M67 34v8" stroke="${hair}" stroke-width="3" opacity=".45"/>`;
+  } else if (cfg.hairstyle === "afro") {
+    hairSVG = `<g fill="${hair}"><circle cx="50" cy="20" r="17"/><circle cx="35" cy="28" r="12"/><circle cx="65" cy="28" r="12"/><circle cx="42" cy="14" r="11"/><circle cx="59" cy="14" r="11"/></g>`;
+  } else if (cfg.hairstyle === "twists") {
+    hairSVG = `<path d="M32 36a18 19 0 0 1 36 0l-3-11a16 13 0 0 0-30 0z" fill="${hair}"/>
+      <g stroke="${hair}" stroke-width="3.4" stroke-linecap="round">
+      <path d="M35 28l-3 17"/><path d="M42 23l-2 15"/><path d="M50 21v15"/>
+      <path d="M58 23l2 15"/><path d="M65 28l3 17"/></g>`;
+  } else if (cfg.hairstyle === "locs") {
+    hairSVG = `<path d="M32 36a18 19 0 0 1 36 0l-3-11a16 13 0 0 0-30 0z" fill="${hair}"/>
+      <g stroke="${hair}" stroke-width="3.8" stroke-linecap="round">
+      <path d="M34 27l-4 34"/><path d="M40 22l-3 30"/><path d="M60 22l3 30"/>
+      <path d="M66 27l4 34"/></g>`;
+  }
+
+  let facialSVG = "";
+  if (cfg.facial_hair === "beard") {
+    facialSVG = `<path d="M35 42q1 18 15 19t15-19q-3 10-8 12q-7 3-14 0q-5-2-8-12z" fill="${hair}"/>
+      <ellipse cx="50" cy="52" rx="5" ry="2.4" fill="${skin}"/>`;
+  } else if (cfg.facial_hair === "goatee") {
+    facialSVG = `<path d="M43 50q7 4 14 0q-1 11-7 11t-7-11z" fill="${hair}"/>
+      <path d="M43 49q7-3 14 0q-7 3-14 0z" fill="${hair}"/>`;
+  } else if (cfg.facial_hair === "mustache") {
+    facialSVG = `<path d="M41 50q9-5 18 0q-9 4-18 0z" fill="${hair}"/>`;
+  }
+
+  const shadesSVG = acc.has("shades")
+    ? `<g><rect x="34" y="38" width="13" height="8" rx="3" fill="#111"/><rect x="53" y="38" width="13" height="8" rx="3" fill="#111"/><path d="M47 41h6M34 40l-4-2M66 40l4-2" stroke="#111" stroke-width="2"/></g>`
+    : `<circle cx="43" cy="41" r="1.7" fill="#17120e"/><circle cx="57" cy="41" r="1.7" fill="#17120e"/>
+       <path d="M39 37q4-2 8 0M53 37q4-2 8 0" fill="none" stroke="${hair}" stroke-width="1.6" stroke-linecap="round"/>`;
+  const capSVG = acc.has("cap")
+    ? `<path d="M31 31a19 15 0 0 1 38 0z" fill="#111"/><path d="M28 32h44l4 5H24z" fill="${accent}"/>
+       <text x="50" y="27" text-anchor="middle" font-family="Oswald,sans-serif" font-size="8" fill="${accent}">TC</text>`
+    : "";
+  const chainSVG = acc.has("chain")
+    ? `<path d="M39 66q11 13 22 0" fill="none" stroke="#D8B878" stroke-width="2.6"/>
+       <circle cx="50" cy="78" r="3.4" fill="none" stroke="#D8B878" stroke-width="1.8"/>`
+    : "";
+  const earringsSVG = acc.has("earrings")
+    ? `<circle cx="32.5" cy="45" r="2" fill="#E8D9B0"/><circle cx="67.5" cy="45" r="2" fill="#E8D9B0"/>`
+    : "";
+
+  return `<svg viewBox="0 0 100 100" role="img" aria-label="${esc((m && m.display_name) || "Member")} avatar" preserveAspectRatio="xMidYMid slice">
+    ${bg}
+    <path d="M14 100q3-27 24-32h24q21 5 24 32z" fill="${jersey[0]}"/>
+    <path d="M14 100q3-27 24-32l4 7q-15 5-18 25zM86 100q-3-27-24-32l-4 7q15 5 18 25z" fill="${jersey[2]}" opacity=".9"/>
+    <path d="M39 66q11 9 22 0l-3 7q-8 5-16 0z" fill="${jersey[2]}"/>
+    <rect x="43" y="55" width="14" height="14" rx="5" fill="${skin}"/>
+    <ellipse cx="33" cy="42" rx="4" ry="6" fill="${skin}"/>
+    <ellipse cx="67" cy="42" rx="4" ry="6" fill="${skin}"/>
+    <ellipse cx="50" cy="40" rx="17" ry="20" fill="${skin}"/>
+    ${hairSVG}${facialSVG}
+    <path d="M50 43v5q-2 2 1 2" fill="none" stroke="rgba(0,0,0,.35)" stroke-width="1.3" stroke-linecap="round"/>
+    ${cfg.facial_hair === "none"
+      ? `<path d="M44 53q6 4 12 0" fill="none" stroke="#5b3428" stroke-width="1.8" stroke-linecap="round"/>` : ""}
+    ${shadesSVG}${earringsSVG}${capSVG}
+    <text x="50" y="96" text-anchor="middle" font-family="Oswald,sans-serif"
+      font-weight="600" font-size="${num.length > 2 ? 13 : 19}"
+      fill="${jersey[1]}" stroke="rgba(0,0,0,.25)" stroke-width=".4">${esc(num)}</text>
+    ${chainSVG}
+  </svg>`;
+}
+
+function avatarHTML(m, size) {
+  const photo = m && m.avatar_path && signedAvatarUrls[m.avatar_path];
+  const inner = photo
+    ? `<img src="${esc(signedAvatarUrls[m.avatar_path])}" alt="">`
+    : avatarSVG(m || {});
+  return `<span class="member-avatar ${size || ""}"
+    style="--member-accent:${esc((m && m.accent_color) || "#B89A70")}">
+    ${inner}${m && m.is_founder
+      ? `<span class="founder-seal" title="Founder">◆</span>` : ""}
+  </span>`;
+}
+function memberIdentityLine(m) {
+  if (!m) return "";
+  return `${jerseyLabel(m)} · ${rankLabel(m)}${m.is_founder ? " · Founder" : ""}${m.display_title ? " · " + esc(m.display_title) : ""}`;
+}
+function memberButton(m, size) {
+  if (!m) return "";
+  return `<button type="button" class="avatar-btn" data-action="open-profile"
+    data-id="${m.user_id}" aria-label="Open ${esc(m.display_name || "member")} profile">
+    ${avatarHTML(m, size)}</button>`;
+}
+
+async function loadIdentityRoster(checkPromos) {
+  try {
+    if (checkPromos) {
+      const { data: promo } = await sb.rpc("check_promotions");
+      const mine = ((promo && promo.promotions) || [])
+        .find((p) => p.user_id === currentUser.id);
+      if (mine) setTimeout(() => toast(
+        `Promotion earned — you are now a ${mine.rank_name}.`), 400);
+    }
+    const { data, error } = await sb.rpc("member_identities_roster");
+    if (error) throw error;
+    identityLadder = data.ladder || [];
+    identityByUser = {};
+    (data.members || []).forEach((m) => { identityByUser[m.user_id] = m; });
+    const paths = (data.members || [])
+      .map((m) => m.avatar_path).filter(Boolean);
+    signedAvatarUrls = {};
+    if (paths.length) {
+      const { data: signed } = await sb.storage
+        .from("compound-avatars").createSignedUrls(paths, 3600);
+      (signed || []).forEach((s) => {
+        if (s.signedUrl) signedAvatarUrls[s.path] = s.signedUrl;
+      });
+    }
+  } catch (e) {
+    identityByUser = identityByUser || {};
+  }
+  return identityByUser;
+}
+
+function rankProgressHTML(m) {
+  const level = Number(m.highest_rank_level || 0);
+  if (level >= 5) {
+    return `<p class="note">Legend status reached. The highest rank in The Compound.</p>`;
+  }
+  const next = identityLadder.find((r) => r.level === level + 1);
+  if (!next) return "";
+  const t = next.thresholds;
+  const gaps = [];
+  if (Number(m.overall_score) < t.overall)
+    gaps.push(`${(t.overall - Number(m.overall_score)).toFixed(1)} overall pts`);
+  if (Number(m.lifetime_points) < t.lifetime)
+    gaps.push(`${t.lifetime - Number(m.lifetime_points)} lifetime pts`);
+  if (Number(m.active_days_all) < t.active_days)
+    gaps.push(`${t.active_days - Number(m.active_days_all)} active days`);
+  const pct = Math.min(100, Math.max(0,
+    (Number(m.overall_score) / t.overall) * 100));
+  return `<div class="rank-progress">
+    <div class="score-bar-row"><span>Next: ${esc(next.name)}</span>
+      <span class="score-bar"><span style="width:${pct}%"></span></span>
+      <strong>${Number(m.overall_score).toFixed(1)}/${t.overall}</strong></div>
+    <p class="note small">${gaps.length
+      ? "Needs " + gaps.join(" · ") + "."
+      : "Thresholds met — promotion records on next load."}
+      Rank is locked once earned; it never demotes.</p></div>`;
+}
+
+function ladderHTML(currentLevel) {
+  return `<div class="ladder">${identityLadder.map((r) => `
+    <div class="ladder-row${r.level === currentLevel ? " current" : ""}${r.level < currentLevel ? " earned" : ""}">
+      <span class="ladder-rank">${esc(r.name)}</span>
+      <span class="note small">Overall ${r.thresholds.overall} ·
+        ${r.thresholds.lifetime} lifetime pts ·
+        ${r.thresholds.active_days} active days</span>
+      ${r.level === currentLevel ? `<span class="tag gold">You</span>`
+        : r.level < currentLevel ? `<span class="tag dim">Earned</span>` : ""}
+    </div>`).join("")}</div>`;
+}
+
+async function openMemberProfile(userId) {
+  closeMemberProfile();
+  const overlay = document.createElement("div");
+  overlay.id = "profile-overlay";
+  overlay.innerHTML = `<div class="profile-modal">${loadingHTML("Loading profile")}</div>`;
+  document.body.appendChild(overlay);
+  overlay.addEventListener("click", (e) => {
+    if (e.target === overlay) closeMemberProfile();
+  });
+  try {
+    const { data, error } = await sb.rpc("member_profile",
+      { p_user: userId });
+    if (error) throw error;
+    const m = data.identity || identityOf(userId);
+    identityLadder = data.ladder || identityLadder;
+    const bar = (label, score) => `
+      <div class="score-bar-row"><span>${label}</span>
+        <span class="score-bar"><span style="width:${Math.min(100, Number(score))}%"></span></span>
+        <strong>${Number(score).toFixed(1)}</strong></div>`;
+    overlay.querySelector(".profile-modal").innerHTML = `
+      <button type="button" class="profile-close" data-action="close-profile"
+        aria-label="Close profile">×</button>
+      <div class="profile-hero" style="--member-accent:${esc(m.accent_color || "#B89A70")}">
+        ${avatarHTML(m, "xl")}
+        <div>
+          <div class="eyebrow">${esc(memberIdentityLine(m))}</div>
+          <h3>${esc(m.display_name)}</h3>
+          ${m.quote ? `<p class="profile-quote">“${esc(m.quote)}”</p>` : ""}
+          <p class="note">#${m.rank} overall · ${Number(m.overall_score).toFixed(1)}
+            · ${m.lifetime_points} lifetime points
+            · ${m.active_days_all} active days</p>
+        </div>
+      </div>
+      ${bar("Points", m.points_score)}${bar("Stock", m.stock_score)}
+      ${bar("Consistency", m.consistency_score)}
+      ${rankProgressHTML(m)}
+      <h4>Badges</h4>
+      <div class="badge-row">${(data.badges || []).length
+        ? data.badges.map((b) => `<span class="tag gold" title="${esc(b.description)}">${esc(b.name)}</span>`).join("")
+        : `<span class="note small">No badges yet.</span>`}</div>
+      <div class="grid two profile-grid">
+        <div><h4>Streak & Workouts</h4>
+          <p class="note">${data.workouts.total} workouts ·
+            ${data.workouts.goal_streak}-day goal streak
+            (longest ${data.workouts.goal_longest})</p></div>
+        <div><h4>Ventures</h4>
+          <p class="note">${(data.ventures || []).length
+            ? data.ventures.map((v) => esc(v.name)).join(" · ")
+            : "No ventures on the board yet."}</p></div>
+      </div>
+      <h4>Promotion History</h4>
+      <div class="board">${(data.promotions || []).length
+        ? data.promotions.map((p) => `<div class="board-row">
+            <span class="who"><strong>${esc(p.rank_name)}</strong>
+            <small>Overall ${Number(p.overall_score).toFixed(1)} ·
+              ${new Date(p.created_at).toLocaleDateString("en-US",
+                { month: "short", day: "numeric", year: "numeric" })}</small></span></div>`).join("")
+        : `<p class="note small">No promotions recorded yet. Rookie season.</p>`}</div>
+      <h4>Recent Activity</h4>
+      <div class="board">${(data.recent_activity || []).length
+        ? data.recent_activity.map((a) => `<div class="board-row">
+            <span class="who"><strong>${esc(a.headline)}</strong>
+            <small>${fmtWhen(a.created_at)}</small></span></div>`).join("")
+        : `<p class="note small">No feed activity yet.</p>`}</div>
+      ${userId === currentUser.id
+        ? `<button class="btn small" data-action="edit-profile">Edit My Jersey</button>`
+        : ""}`;
+  } catch (err) {
+    overlay.querySelector(".profile-modal").innerHTML =
+      `<button type="button" class="profile-close" data-action="close-profile">×</button>`
+      + errorHTML(err);
+  }
+}
+function closeMemberProfile() {
+  const el = $("#profile-overlay");
+  if (el) el.remove();
+}
+
+function optionChips(options, current, field) {
+  return options.map(([key, label]) => `
+    <button type="button" class="chip${current === key ? " on" : ""}"
+      data-action="avatar-option" data-field="${field}"
+      data-value="${key}">${label}</button>`).join("");
+}
+
+async function renderProfile(main) {
+  await loadIdentityRoster(true);
+  const me = identityOf(currentUser.id, myName());
+  if (!profileDraft || profileDraft.user_id !== currentUser.id) {
+    profileDraft = {
+      user_id: currentUser.id,
+      jersey_number: me.jersey_number,
+      accent_color: me.accent_color || "#B89A70",
+      avatar_icon: me.avatar_icon || "seal",
+      avatar_pattern: me.avatar_pattern || "columns",
+      display_title: me.display_title || "",
+      quote: me.quote || "",
+      avatar_path: me.avatar_path || null,
+      avatar_config: avatarConfigOf(me),
+      display_name: me.display_name,
+      is_founder: me.is_founder,
+    };
+  }
+  const d = profileDraft;
+  const cfg = d.avatar_config;
+  const preview = { ...me, ...d };
+  const roster = Object.values(identityByUser)
+    .sort((a, b) => a.rank - b.rank);
+  if (!adminIdentityTarget && roster.length)
+    adminIdentityTarget = roster[0].user_id;
+  const adminTarget = identityByUser[adminIdentityTarget] || me;
+
+  main.innerHTML = `
+    ${pageHead("The Compound · Identity", "My Jersey",
+      "Your number, your look, your earned position. Rank is computed server-side from overall score, lifetime points, and active days — and once earned, it never demotes.")}
+    <div class="grid two profile-editor-grid">
+      <article class="card profile-preview-card">
+        <h3>Live Preview</h3>
+        <div id="avatar-preview">${avatarHTML(preview, "xl")}</div>
+        <div class="big" id="profile-preview-name">${esc(me.display_name)}</div>
+        <p class="note" id="profile-preview-line">${esc(memberIdentityLine(preview))}</p>
+        <p class="note small">Photo upload is optional — the creator is your
+          Compound identity everywhere. A photo, if added, replaces the
+          creator render until removed.</p>
+      </article>
+      <form id="identity-form" class="card form-card">
+        <h3>Avatar Creator</h3>
+        <label>Skin tone</label>
+        <div class="swatch-row">${SKIN_TONES.map(([key, hex]) => `
+          <button type="button" class="swatch${cfg.skin_tone === key ? " on" : ""}"
+            style="background:${hex}" data-action="avatar-option"
+            data-field="skin_tone" data-value="${key}"
+            aria-label="Skin tone ${key}"></button>`).join("")}</div>
+        <label>Hairstyle</label>
+        <div class="chip-row">${optionChips(HAIRSTYLES, cfg.hairstyle, "hairstyle")}</div>
+        <label>Facial hair</label>
+        <div class="chip-row">${optionChips(FACIAL_HAIR, cfg.facial_hair, "facial_hair")}</div>
+        <label>Jersey</label>
+        <div class="chip-row">${optionChips(JERSEY_STYLES, cfg.jersey_style, "jersey_style")}</div>
+        <label>Accessories</label>
+        <div class="chip-row">${AVATAR_ACCESSORIES.map(([key, label]) => `
+          <button type="button" class="chip${cfg.accessories.includes(key) ? " on" : ""}"
+            data-action="avatar-accessory" data-value="${key}">${label}</button>`).join("")}</div>
+        <label>Background</label>
+        <div class="chip-row">${optionChips(AVATAR_BACKGROUNDS, cfg.background, "background")}</div>
+        <label>Accent color</label>
+        <div class="swatch-row">${ACCENT_COLORS.map(([hex, label]) => `
+          <button type="button" class="swatch${d.accent_color === hex ? " on" : ""}"
+            style="background:${hex}" data-action="accent-option"
+            data-value="${hex}" aria-label="${label}"></button>`).join("")}</div>
+        <div class="form-grid">
+          <div><label for="identity-jersey">Jersey number (0–99, unique)</label>
+            <input id="identity-jersey" type="number" min="0" max="99" step="1"
+              value="${d.jersey_number == null ? "" : d.jersey_number}"
+              placeholder="Pick your number"></div>
+          <div><label for="identity-title">Display title</label>
+            <input id="identity-title" type="text" maxlength="40"
+              value="${esc(d.display_title)}" placeholder="e.g. The Closer"></div>
+        </div>
+        <label for="identity-quote">Quote</label>
+        <input id="identity-quote" type="text" maxlength="120"
+          value="${esc(d.quote)}" placeholder="One line that sounds like you">
+        <label for="identity-photo">Photo avatar (optional, JPG/PNG/WebP, max 2 MB)</label>
+        <input id="identity-photo" type="file"
+          accept="image/jpeg,image/png,image/webp">
+        ${d.avatar_path
+          ? `<button type="button" class="btn ghost small" data-action="remove-photo">Remove Photo — Use Creator</button>`
+          : ""}
+        <button class="btn small" type="submit">Save My Jersey</button>
+        <p class="form-msg" id="identity-msg" role="status"></p>
+      </form>
+    </div>
+    <article class="card" style="margin-top:16px">
+      <h3>Your Position — ${esc(rankLabel(me))}</h3>
+      ${rankProgressHTML(me)}
+      ${ladderHTML(Number(me.highest_rank_level || 0))}
+      <p class="note small">All three thresholds must be met. Promotions
+        record automatically, post to the feed, and lock forever.
+        Founder seal is separate from rank.</p>
+    </article>
+    ${isFoundingAdmin() ? `
+    <form id="admin-identity-form" class="card form-card" style="margin-top:16px">
+      <h3>Admin Identity Correction</h3>
+      <p class="note small">Audited, reason required. Rank is computed and
+        cannot be edited here.</p>
+      <label for="admin-identity-member">Member</label>
+      <select id="admin-identity-member">${roster.map((m) => `
+        <option value="${m.user_id}"${m.user_id === adminIdentityTarget ? " selected" : ""}>
+          ${esc(m.display_name)} · ${jerseyLabel(m)} · ${rankLabel(m)}</option>`).join("")}</select>
+      <div class="form-grid">
+        <div><label for="admin-identity-jersey">Jersey number</label>
+          <input id="admin-identity-jersey" type="number" min="0" max="99"
+            value="${adminTarget.jersey_number == null ? "" : adminTarget.jersey_number}"></div>
+        <div><label for="admin-identity-title">Display title</label>
+          <input id="admin-identity-title" type="text" maxlength="40"
+            value="${esc(adminTarget.display_title || "")}"></div>
+      </div>
+      <label for="admin-identity-quote">Quote</label>
+      <input id="admin-identity-quote" type="text" maxlength="120"
+        value="${esc(adminTarget.quote || "")}">
+      <label class="check-row"><input id="admin-identity-reset-avatar"
+        type="checkbox"> Reset photo avatar to creator</label>
+      <label for="admin-identity-reason">Reason (required, audit log)</label>
+      <input id="admin-identity-reason" type="text" maxlength="300" required>
+      <button class="btn small" type="submit">Save Correction</button>
+      <p class="form-msg" id="admin-identity-msg" role="status"></p>
+    </form>` : ""}`;
+
+  const refreshPreview = () => {
+    const p = { ...me, ...profileDraft };
+    $("#avatar-preview").innerHTML = avatarHTML(p, "xl");
+    $("#profile-preview-line").textContent = memberIdentityLine(p);
+  };
+  main._refreshIdentityPreview = refreshPreview;
+  ["identity-jersey", "identity-title", "identity-quote"].forEach((id) => {
+    $("#" + id).addEventListener("input", (e) => {
+      if (id === "identity-jersey")
+        profileDraft.jersey_number =
+          e.target.value === "" ? null : Number(e.target.value);
+      if (id === "identity-title") profileDraft.display_title = e.target.value;
+      if (id === "identity-quote") profileDraft.quote = e.target.value;
+      refreshPreview();
+    });
+  });
+
+  $("#identity-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const form = e.target;
+    busy(form, true); setMsg("identity-msg", "");
+    try {
+      const fileInput = $("#identity-photo");
+      const file = fileInput.files && fileInput.files[0];
+      let path = profileDraft.avatar_path;
+      if (file) {
+        if (!["image/jpeg", "image/png", "image/webp"].includes(file.type))
+          throw new Error("Photo must be JPG, PNG, or WebP.");
+        if (file.size > 2097152)
+          throw new Error("Photo must be 2 MB or smaller.");
+        const ext = file.type === "image/png" ? "png"
+          : file.type === "image/webp" ? "webp" : "jpg";
+        path = `${groupId()}/${currentUser.id}/avatar-${Date.now()}.${ext}`;
+        const { error: upErr } = await sb.storage
+          .from("compound-avatars")
+          .upload(path, file, { contentType: file.type, upsert: false });
+        if (upErr) throw upErr;
+      }
+      const oldPath = me.avatar_path;
+      const { data, error } = await sb.rpc("update_my_identity", {
+        p_jersey_number: profileDraft.jersey_number,
+        p_accent_color: profileDraft.accent_color,
+        p_avatar_icon: profileDraft.avatar_icon,
+        p_avatar_pattern: profileDraft.avatar_pattern,
+        p_display_title: profileDraft.display_title,
+        p_quote: profileDraft.quote,
+        p_avatar_path: path,
+        p_avatar_config: profileDraft.avatar_config,
+      });
+      if (error) {
+        if (file && path) {
+          try { await sb.storage.from("compound-avatars").remove([path]); }
+          catch (err) { /* orphan cleanup best-effort */ }
+        }
+        throw error;
+      }
+      if (oldPath && oldPath !== path) {
+        try { await sb.storage.from("compound-avatars").remove([oldPath]); }
+        catch (err) { /* best-effort */ }
+      }
+      profileDraft = null;
+      await loadIdentityRoster(false);
+      renderShellIdentity();
+      toast("Jersey saved. That's you now.");
+      goTo("profile");
+    } catch (err) {
+      setMsg("identity-msg", err.message || String(err));
+      busy(form, false);
+    }
+  });
+
+  const adminForm = $("#admin-identity-form");
+  if (adminForm) {
+    $("#admin-identity-member").addEventListener("change", (e) => {
+      adminIdentityTarget = e.target.value;
+      goTo("profile");
+    });
+    adminForm.addEventListener("submit", async (e) => {
+      e.preventDefault(); busy(adminForm, true);
+      try {
+        const target = identityByUser[adminIdentityTarget];
+        const jerseyVal = $("#admin-identity-jersey").value;
+        const { data, error } = await sb.rpc("admin_update_identity", {
+          p_user: adminIdentityTarget,
+          p_jersey_number: jerseyVal === "" ? null : Number(jerseyVal),
+          p_accent_color: target.accent_color,
+          p_avatar_icon: target.avatar_icon || "seal",
+          p_avatar_pattern: target.avatar_pattern || "columns",
+          p_display_title: $("#admin-identity-title").value,
+          p_quote: $("#admin-identity-quote").value,
+          p_reset_avatar: $("#admin-identity-reset-avatar").checked,
+          p_avatar_config: avatarConfigOf(target),
+          p_reason: $("#admin-identity-reason").value,
+        });
+        if (error) throw error;
+        if (data.removed_avatar_path) {
+          try {
+            await sb.storage.from("compound-avatars")
+              .remove([data.removed_avatar_path]);
+          } catch (err) { /* best-effort */ }
+        }
+        await loadIdentityRoster(false);
+        toast("Identity correction saved and audited.");
+        goTo("profile");
+      } catch (err) {
+        setMsg("admin-identity-msg", err.message || String(err));
+        busy(adminForm, false);
+      }
+    });
+  }
+}
+
+function renderShellIdentity() {
+  const me = identityOf(currentUser.id, myName());
+  const chip = $("#member-chip");
+  if (chip) {
+    chip.innerHTML = `
+      <button type="button" class="member-chip-btn" data-action="open-profile"
+        data-id="${currentUser.id}">
+        ${avatarHTML(me, "sm")}
+        <span><span class="name">${esc(me.display_name || myName())}</span>
+        <span class="role">${esc(memberIdentityLine(me))}</span></span>
+      </button>`;
+  }
+  const nameEl = $("#member-name");
+  if (nameEl) nameEl.textContent = me.display_name || myName();
+  const roleEl = $("#member-role");
+  if (roleEl) roleEl.textContent = memberIdentityLine(me);
+}
+
 
 /* ---------------- Dashboard ---------------- */
 async function renderDashboard(main) {
@@ -666,9 +1284,12 @@ async function renderDashboard(main) {
       <div class="score-bar-row"><span>${label} · ${Math.round(weight * 100)}%</span>
         <span class="score-bar"><span style="width:${Math.min(100, Number(score))}%"></span></span>
         <strong>${Number(score).toFixed(1)}</strong></div>`;
+    const myIdent = identityOf(currentUser.id, myName());
     if (me) overallCard = `<article class="card championship">
       <h3>Overall Compound Standing</h3>
-      <div class="big">#${me.rank} · ${Number(me.overall_score).toFixed(1)}</div>
+      <div class="identity-inline">${memberButton(myIdent, "md")}
+        <div><div class="big">#${me.rank} · ${Number(me.overall_score).toFixed(1)}</div>
+        <p class="note">${esc(memberIdentityLine(myIdent))}</p></div></div>
       <p class="note">Stock rank #${stockRank} (${fmtPct(me.return_percent)} return)
         · ${me.lifetime_points} lifetime points
         · consistency ${Number(me.consistency_score).toFixed(0)}
@@ -678,7 +1299,10 @@ async function renderDashboard(main) {
       ${bar("Points", me.points_score, st.weights.points)}
       ${bar("Stock", me.stock_score, st.weights.stock)}
       ${bar("Consistency", me.consistency_score, st.weights.consistency)}
+      ${rankProgressHTML({ ...myIdent, ...me,
+        active_days_all: myIdent.active_days_all })}
       <button class="btn ghost small" data-action="goto" data-target="league">Full League Standings</button>
+      <button class="btn ghost small" data-action="goto" data-target="profile">Edit My Jersey</button>
     </article>`;
   } catch (e) { overallCard = ""; }
 
@@ -696,7 +1320,8 @@ async function renderDashboard(main) {
 
   const boardRows = board.map((m, i) => `
     <div class="board-row${i === 0 ? " first" : ""}${m.user_id === currentUser.id ? " me" : ""}">
-      <span class="rank">${i + 1}</span><span class="who">${esc(m.name)}</span>
+      <span class="rank">${i + 1}</span>${memberButton(m, "sm")}
+      <span class="who">${esc(m.name)}<small>${esc(memberIdentityLine(m))}</small></span>
       <span class="pts">${m.points} pts</span></div>`).join("");
 
   const goalRows = dailyGoals.length
@@ -1195,9 +1820,9 @@ async function renderChallenge(main) {
 
   const boardRows = board.map((m, i) => `
     <div class="board-row${i === 0 && m.total > 0 ? " first" : ""}${m.user_id === currentUser.id ? " me" : ""}">
-      <span class="rank">${i + 1}</span>
+      <span class="rank">${i + 1}</span>${memberButton(m, "sm")}
       <span class="who">${esc(m.name)}
-        <small>${m.currentStreak}-day streak · ${m.thisWeek} this week</small></span>
+        <small>${esc(memberIdentityLine(m))} · ${m.currentStreak}-day streak · ${m.thisWeek} this week</small></span>
       <span class="pts">${m.total}<small>workouts</small></span></div>`).join("");
 
   main.innerHTML = `
@@ -2020,9 +2645,15 @@ async function standingsSection() {
     : m.rank_movement > 0 ? `<small class="gain">▲ ${m.rank_movement} (was #${m.previous_rank})</small>`
     : m.rank_movement < 0 ? `<small class="loss">▼ ${-m.rank_movement} (was #${m.previous_rank})</small>`
     : `<small>— held #${m.previous_rank}</small>`;
-  const avatar = (m) => m.avatar_url
-    ? `<img class="standings-avatar" src="${esc(m.avatar_url)}" alt="">`
-    : `<span class="standings-avatar initials">${esc((m.display_name || "F").slice(0, 1))}</span>`;
+  const avatar = (m) => memberButton(
+    { ...identityOf(m.user_id, m.display_name), ...m,
+      avatar_config: (identityByUser[m.user_id] || {}).avatar_config,
+      avatar_path: (identityByUser[m.user_id] || {}).avatar_path,
+      jersey_number: (identityByUser[m.user_id] || {}).jersey_number,
+      accent_color: (identityByUser[m.user_id] || {}).accent_color,
+      rank_name: (identityByUser[m.user_id] || {}).rank_name,
+      is_founder: (identityByUser[m.user_id] || {}).is_founder,
+      display_title: (identityByUser[m.user_id] || {}).display_title }, "md");
 
   const boards = {
     overall: { label: "Overall Compound",
@@ -2052,6 +2683,7 @@ async function standingsSection() {
     <div class="board-row big-row${medal(i)}${m.user_id === currentUser.id ? " me" : ""}">
       <span class="rank">${i + 1}</span>${avatar(m)}
       <span class="who">${esc(m.display_name)}
+        <small>${esc(memberIdentityLine(identityOf(m.user_id, m.display_name)))}</small>
         <small>${board.detail(m)}</small>
         ${standingsBoard === "overall" ? move(m) : ""}</span>
       <span class="pts">${board.value(m)}</span>
@@ -2123,7 +2755,9 @@ async function standingsSection() {
 
   const topHTML = `
     ${me ? `<article class="card championship"><h3>Your Standing</h3>
-      <div class="big">#${me.rank} of ${members.length} · ${Number(me.overall_score).toFixed(1)}</div>
+      <div class="identity-inline">${memberButton(identityOf(currentUser.id, myName()), "md")}
+      <div><div class="big">#${me.rank} of ${members.length} · ${Number(me.overall_score).toFixed(1)}</div>
+      <p class="note">${esc(memberIdentityLine(identityOf(currentUser.id, myName())))}</p></div></div>
       <p class="note">Points ${Number(me.points_score).toFixed(1)} · Stock ${Number(me.stock_score).toFixed(1)}
         (${fmtPct(me.return_percent)}) · Consistency ${Number(me.consistency_score).toFixed(1)}
         · ${me.lifetime_points} lifetime points</p></article>` : ""}
@@ -2216,8 +2850,8 @@ async function leagueSection() {
   const boardRows = board.map((m, i) => {
     const s = streaks[m.user_id];
     return `<div class="board-row big-row${i === 0 ? " first" : ""}${m.user_id === currentUser.id ? " me" : ""}">
-      <span class="rank">${i + 1}</span>
-      <span class="who">${esc(m.name)}<small>${roleLabel(m.role)}${s ? ` · ${s.current_streak}-day streak` : ""}</small></span>
+      <span class="rank">${i + 1}</span>${memberButton(m, "md")}
+      <span class="who">${esc(m.name)}<small>${esc(memberIdentityLine(m))}${s ? ` · ${s.current_streak}-day streak` : ""}</small></span>
       <span class="pts">${m.points} pts</span></div>`;
   }).join("");
 
@@ -3798,6 +4432,55 @@ document.addEventListener("click", async (e) => {
   const action = btn.dataset.action;
   try {
     if (action === "goto") { goTo(btn.dataset.target); return; }
+
+    if (action === "open-profile") {
+      await openMemberProfile(btn.dataset.id);
+      return;
+    }
+    if (action === "close-profile") { closeMemberProfile(); return; }
+    if (action === "edit-profile") {
+      closeMemberProfile(); goTo("profile"); return;
+    }
+    if (action === "avatar-option") {
+      if (!profileDraft) return;
+      profileDraft.avatar_config[btn.dataset.field] = btn.dataset.value;
+      btn.parentElement.querySelectorAll(".chip, .swatch")
+        .forEach((c) => c.classList.toggle("on", c === btn));
+      const main = $("#main");
+      if (main && main._refreshIdentityPreview)
+        main._refreshIdentityPreview();
+      return;
+    }
+    if (action === "avatar-accessory") {
+      if (!profileDraft) return;
+      const list = profileDraft.avatar_config.accessories;
+      const i = list.indexOf(btn.dataset.value);
+      if (i >= 0) list.splice(i, 1); else list.push(btn.dataset.value);
+      btn.classList.toggle("on", i < 0);
+      const main = $("#main");
+      if (main && main._refreshIdentityPreview)
+        main._refreshIdentityPreview();
+      return;
+    }
+    if (action === "accent-option") {
+      if (!profileDraft) return;
+      profileDraft.accent_color = btn.dataset.value;
+      btn.parentElement.querySelectorAll(".swatch")
+        .forEach((c) => c.classList.toggle("on", c === btn));
+      const main = $("#main");
+      if (main && main._refreshIdentityPreview)
+        main._refreshIdentityPreview();
+      return;
+    }
+    if (action === "remove-photo") {
+      if (!profileDraft) return;
+      profileDraft.avatar_path = null;
+      const main = $("#main");
+      if (main && main._refreshIdentityPreview)
+        main._refreshIdentityPreview();
+      toast("Photo will be removed when you save.");
+      return;
+    }
 
     if (action === "toggle-season-viewer") {
       btn.disabled = true;

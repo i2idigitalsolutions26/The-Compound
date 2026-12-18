@@ -386,6 +386,55 @@ never hand-edited scores. Run `supabase/standings.sql` once after
 exchange.sql (idempotent; backfills today's snapshot), deploy
 frontend `?v=12` (merged League layout `?v=13`, no schema change).
 
+## Member Identity + Promotion Ladder (2026-12-18)
+
+Every member gets a jersey and an earned position
+(`supabase/identity.sql`, run after standings.sql, idempotent;
+frontend `?v=14`):
+
+- **My Jersey** — jersey number 0–99 (unique per group, friendly
+  conflict error), accent color from the Atlanta After Dark
+  palette, display title, and a short quote. Own profile only,
+  RPC-written; earned fields cannot be self-assigned.
+- **Compound avatar creator (primary)** — layered inline-SVG
+  builder, no external assets: 6 skin tones, hairstyles (bald,
+  buzz, waves, twists, locs, afro, fade), facial hair (clean,
+  beard, goatee, mustache), jersey variants (burgundy, black,
+  gold, ivory) with the member's jersey number rendered on the
+  chest, accessories (chain, cap, shades, earrings — mixable),
+  and backgrounds (heritage seal, skyline, court, columns,
+  plain). Selections store as validated JSON (`avatar_config`)
+  and render everywhere: League standings, feed, Challenge
+  leaderboard, Dashboard, sidebar, and profile. Live preview
+  in the picker, mobile-friendly chips/swatches.
+- **Photo avatar (optional, secondary)** — private
+  `compound-avatars` Storage bucket, JPEG/PNG/WebP, 2 MB max,
+  path `<group>/<user>/avatar-*`; group members read via signed
+  URLs, only the owner writes their folder, founding admin can
+  delete on reset. A photo replaces the creator render until
+  removed.
+- **Promotion ladder** — Rookie → Prospect (overall 25 /
+  lifetime 25 / 1 active day) → Starter (45/50/3) → Captain
+  (65/60/3) → All-Star (78/150/10) → Legend (90/400/50). All
+  three thresholds (overall score, lifetime points, all-time
+  active days — same signals as consistency) must be met.
+  Server-computed in `check_promotions()` on app load;
+  promotions record once per rank (`promotion_events`),
+  mirror as a 0-point ledger row, and post to the feed. No
+  points bonus (it would feed back into the standings that
+  earned it). **Highest rank earned is locked — no demotion**
+  when the current score dips; progress to the next rank shows
+  current-metric gaps. At launch TJ and Jerrell land at
+  Captain, Brandon at Rookie.
+- **Founder seal** — separate from rank, permanent for members
+  holding the founding-member achievement, shown on the avatar.
+- **Profile modal** — tap any avatar: jersey, rank, title/quote,
+  overall + category bars, next-rank progress, badges, streak,
+  ventures, promotion history, recent activity.
+- **Admin** — identity correction/reset (jersey, title, quote,
+  photo) with required reason + `admin_audit_log` entry; rank
+  is computed and cannot be hand-edited.
+
 
 ## Setup (one time)
 
