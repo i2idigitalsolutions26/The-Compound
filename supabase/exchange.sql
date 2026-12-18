@@ -305,7 +305,13 @@ language sql stable security definer set search_path = public as $$
        and role = 'founding_admin');
 $$;
 revoke all on function public.is_founding_admin(uuid, uuid)
-  from public, anon, authenticated;
+  from public, anon;
+-- RLS policies (stock_positions, virtual_cash_ledger,
+-- admin_audit_log, storage avatar delete) call this as the
+-- querying role, so authenticated needs EXECUTE or those
+-- selects fail with 42501. It only returns a membership bool.
+grant execute on function public.is_founding_admin(uuid, uuid)
+  to authenticated;
 
 -- Award a fixed Exchange reward once. The point_ledger unique
 -- index on (user_id, activity_type, source_id) makes duplicates

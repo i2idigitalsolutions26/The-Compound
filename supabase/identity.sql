@@ -721,6 +721,11 @@ create policy compound_avatars_delete on storage.objects
               (storage.foldername(name))[1]::uuid, auth.uid()))
   );
 
+-- The avatar-delete policy above calls is_founding_admin(uuid,uuid)
+-- as the querying role; authenticated needs EXECUTE (see exchange.sql).
+grant execute on function public.is_founding_admin(uuid, uuid)
+  to authenticated;
+
 -- ============================================================
 -- End of Member Identity + Promotion Ladder.
 -- Deploy frontend ?v=14 after run.

@@ -818,11 +818,11 @@ async function openMemberProfile(userId) {
     if (e.target === overlay) closeMemberProfile();
   });
   try {
-    const { data, error } = await sb.rpc("member_profile",
+    const { data: profileData, error } = await sb.rpc("member_profile",
       { p_user: userId });
     if (error) throw error;
-    const m = (data && data.identity) || identityOf(userId);
-    data = data || {};
+    const m = (profileData && profileData.identity) || identityOf(userId);
+    const data = profileData || {};
     data.workouts = data.workouts
       || { total: 0, goal_streak: 0, goal_longest: 0 };
     identityLadder = data.ladder || identityLadder;
@@ -3470,6 +3470,9 @@ async function renderMarket(main) {
   if (txnRes.error) throw txnRes.error;
   if (watchRes.error) throw watchRes.error;
   if (researchRes.error) throw researchRes.error;
+  if (ledgerRes.error) throw ledgerRes.error;
+  if (cashLedgerRes.error) throw cashLedgerRes.error;
+  if (positionsRes.error) throw positionsRes.error;
   const { portfolio, holdings } = bundle;
   const transactions = txnRes.data || [];
   const research = researchRes.data || [];
