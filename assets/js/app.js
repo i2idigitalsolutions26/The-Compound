@@ -1288,24 +1288,47 @@ async function renderDashboard(main) {
         <span class="score-bar"><span style="width:${Math.min(100, Number(score))}%"></span></span>
         <strong>${Number(score).toFixed(1)}</strong></div>`;
     const myIdent = identityOf(currentUser.id, myName());
-    if (me) overallCard = `<article class="card championship">
-      <h3>Overall Compound Standing</h3>
-      <div class="identity-inline">${memberButton(myIdent, "md")}
-        <div><div class="big">#${me.rank} · ${Number(me.overall_score).toFixed(1)}</div>
-        <p class="note">${esc(memberIdentityLine(myIdent))}</p></div></div>
-      <p class="note">Stock rank #${stockRank} (${fmtPct(me.return_percent)} return)
-        · ${me.lifetime_points} lifetime points
-        · consistency ${Number(me.consistency_score).toFixed(0)}
-        (${me.active_days} active days)${above
-          ? ` · ${(Number(above.overall_score) - Number(me.overall_score)).toFixed(1)} pts behind #${above.rank} ${esc(above.display_name)}`
-          : " · Top of The Compound."}</p>
-      ${bar("Points", me.points_score, st.weights.points)}
-      ${bar("Stock", me.stock_score, st.weights.stock)}
-      ${bar("Consistency", me.consistency_score, st.weights.consistency)}
+    const movement = me && me.rank_movement == null
+      ? `<span class="standing-move">First snapshot on record</span>`
+      : me && me.rank_movement > 0
+        ? `<span class="standing-move gain">▲ ${me.rank_movement} · was #${me.previous_rank}</span>`
+        : me && me.rank_movement < 0
+          ? `<span class="standing-move loss">▼ ${-me.rank_movement} · was #${me.previous_rank}</span>`
+          : me ? `<span class="standing-move">— Held #${me.previous_rank}</span>` : "";
+    if (me) overallCard = `<article class="card championship standing-hero">
+      <div class="standing-hero-top">
+        <div class="standing-hero-id">${memberButton(myIdent, "xl")}
+          <div class="standing-hero-name">
+            <h3>Overall Compound Standing</h3>
+            <div class="standing-hero-who">${esc(myName())}</div>
+            <p class="standing-hero-line">${esc(memberIdentityLine(myIdent))}</p>
+            ${movement}
+          </div>
+        </div>
+        <div class="standing-hero-numbers">
+          <div class="standing-rank"><small>Rank</small>#${me.rank}</div>
+          <div class="standing-score"><small>Overall Score</small>${Number(me.overall_score).toFixed(1)}</div>
+        </div>
+      </div>
+      <div class="standing-hero-meta">
+        <span>Stock rank <strong>#${stockRank}</strong> · ${fmtPct(me.return_percent)} return</span>
+        <span><strong>${me.lifetime_points}</strong> lifetime points</span>
+        <span>Consistency <strong>${Number(me.consistency_score).toFixed(0)}</strong> · ${me.active_days} active days</span>
+        <span>${above
+          ? `<strong>${(Number(above.overall_score) - Number(me.overall_score)).toFixed(1)} pts</strong> behind #${above.rank} ${esc(above.display_name)}`
+          : `<strong>Top of The Compound.</strong>`}</span>
+      </div>
+      <div class="standing-hero-bars">
+        ${bar("Points", me.points_score, st.weights.points)}
+        ${bar("Stock", me.stock_score, st.weights.stock)}
+        ${bar("Consistency", me.consistency_score, st.weights.consistency)}
+      </div>
       ${rankProgressHTML({ ...myIdent, ...me,
         active_days_all: myIdent.active_days_all })}
-      <button class="btn ghost small" data-action="goto" data-target="league">Full League Standings</button>
-      <button class="btn ghost small" data-action="goto" data-target="profile">Edit My Jersey</button>
+      <div class="standing-hero-actions">
+        <button class="btn ghost small" data-action="goto" data-target="league">Full League Standings</button>
+        <button class="btn ghost small" data-action="goto" data-target="profile">Edit My Jersey</button>
+      </div>
     </article>`;
   } catch (e) { overallCard = ""; }
 
@@ -1338,6 +1361,7 @@ async function renderDashboard(main) {
        <button class="btn small" data-action="goto" data-target="grind">Open The Grind</button>`;
 
   main.innerHTML = `
+    ${overallCard}
     <div class="eyebrow">${esc(groupName)} · Private Headquarters</div>
     <h2 class="page-title">${greeting}, ${esc(first)}.</h2>
     <p class="page-sub">A lifestyle built on brotherhood, culture, faith, and growth. More Than A Lifestyle. It's a Legacy — three friends building from the ground up. This is home base.</p>
@@ -1389,7 +1413,6 @@ async function renderDashboard(main) {
                <p class="note">No live sessions scheduled. Put one on the calendar.</p>`}
         <button class="btn ghost small" data-action="goto" data-target="live">Open Live</button></article>
       ${seasonCard}
-      ${overallCard}
     </div>
     <div class="grid two">
       <article class="card"><h3>The League — Points</h3>

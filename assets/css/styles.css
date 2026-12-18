@@ -224,6 +224,47 @@ input:focus{outline:none;border-color:var(--gold)}
 .board-row.big-row .who{font-family:var(--serif);font-size:1.15rem}
 .board-row.big-row .pts{font-size:1.35rem}
 .championship{border-color:rgba(184,154,112,.4);background:linear-gradient(180deg,rgba(107,38,56,.16),var(--graphite-2) 55%)}
+
+/* dashboard standing hero — first thing a member sees */
+.standing-hero{margin-bottom:30px;padding:clamp(22px,4vw,36px);
+  border-color:rgba(184,154,112,.55);
+  background:radial-gradient(720px 300px at 85% -10%,rgba(184,154,112,.16),transparent 60%),
+    linear-gradient(180deg,rgba(107,38,56,.30),var(--graphite-2) 62%);
+  box-shadow:0 18px 44px rgba(0,0,0,.35)}
+.standing-hero-top{display:flex;align-items:center;justify-content:space-between;
+  gap:24px;flex-wrap:wrap}
+.standing-hero-id{display:flex;align-items:center;gap:20px;min-width:0}
+.standing-hero .member-avatar.xl{width:clamp(88px,14vw,132px);height:clamp(88px,14vw,132px)}
+.standing-hero h3{color:var(--gold);letter-spacing:.28em}
+.standing-hero-who{font-family:var(--serif);font-weight:600;
+  font-size:clamp(1.7rem,4.5vw,2.5rem);line-height:1.08;margin:4px 0 2px}
+.standing-hero-line{font-family:var(--condensed);letter-spacing:.14em;
+  text-transform:uppercase;font-size:.82rem;color:var(--stone)}
+.standing-move{display:inline-block;margin-top:10px;font-family:var(--condensed);
+  letter-spacing:.12em;text-transform:uppercase;font-size:.72rem;color:var(--stone);
+  border:1px solid rgba(184,154,112,.45);border-radius:99px;padding:4px 12px}
+.standing-hero-numbers{display:flex;align-items:flex-end;gap:clamp(18px,4vw,40px)}
+.standing-rank,.standing-score{font-family:var(--condensed);font-weight:600;
+  line-height:.95;letter-spacing:.01em}
+.standing-rank{font-size:clamp(4.2rem,11vw,7rem);color:var(--gold)}
+.standing-score{font-size:clamp(3rem,8vw,5rem);color:var(--ivory)}
+.standing-rank small,.standing-score small{display:block;font-size:.68rem;
+  font-weight:500;letter-spacing:.3em;text-transform:uppercase;color:var(--stone);
+  margin-bottom:6px}
+.standing-hero-meta{display:flex;flex-wrap:wrap;gap:8px 28px;margin:22px 0 6px;
+  padding-top:18px;border-top:1px solid rgba(184,154,112,.25);
+  color:var(--stone);font-size:.95rem}
+.standing-hero-meta strong{color:var(--ivory)}
+.standing-hero-bars{margin-top:12px}
+.standing-hero-bars .score-bar-row{font-size:.92rem;margin:10px 0}
+.standing-hero-bars .score-bar{height:12px}
+.standing-hero-bars .score-bar-row strong{font-family:var(--condensed);
+  font-size:1.15rem;color:var(--ivory)}
+.standing-hero-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
+@media (max-width:640px){
+  .standing-hero-id{gap:14px}
+  .standing-hero-numbers{width:100%;justify-content:space-between}
+}
 .period-row{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
 
 /* goals */
