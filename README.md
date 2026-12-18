@@ -339,6 +339,46 @@ balances were preserved; nobody restarted at 20 points / $0.
 - **Setup** — run `supabase/exchange.sql` once after phase4b.sql,
   deploy frontend (assets cache-busted `?v=11`).
 
+## Integrated Standings (2026-12-18)
+
+One **Overall Compound Score** (0–100) per member, computed
+server-side (`supabase/standings.sql`), shown in the new
+**Standings** section and on the Dashboard:
+
+`Overall = Points × 50% + Stock × 30% + Consistency × 20%`
+(weights admin-adjustable with a required reason + audit entry).
+
+- **Points (50%)** — lifetime eligible points earned (positive
+  ledger awards, excluding admin corrections) on a log curve
+  capped at 500: `100 × ln(1+earned) / ln(1+500)`. Redeeming
+  points never reduces lifetime earned, so redemption cannot
+  lower the score.
+- **Stock (30%)** — % return on effective capital (starting +
+  redeemed + admin cash; holdings at latest cached quotes, so
+  standings spend no Twelve Data credits), mapped −20% → 0,
+  0% → 50, +20% → 100. Depositing virtual cash raises the
+  denominator with the numerator, so it cannot inflate return.
+- **Consistency (20%)** — active days in the trailing 28 days
+  (America/New_York) vs a 20-day target, prorated for members
+  who joined inside the window. An active day is a workout
+  check-in, goal completion, Scripture completion, Game Day
+  prediction, or completed business milestone — existing
+  records only.
+
+Separate boards: Overall Compound, Stock Market (best % return),
+Top Investor (portfolio value), Point Leader (lifetime points),
+Most Consistent. Daily snapshots (`standings_snapshots`,
+idempotent per ET day, recorded on Standings/Dashboard load)
+drive rank movement and previous rank; history is preserved.
+Standings expose scores/ranks/totals only — holdings and cash
+detail stay private. Admin (founding admin only) sees category
+inputs, ranking history, unusual-change flags (≥15 overall
+points vs previous snapshot), and weight/cap settings; score
+corrections go through the existing audited Exchange adjustment,
+never hand-edited scores. Run `supabase/standings.sql` once after
+exchange.sql (idempotent; backfills today's snapshot), deploy
+frontend `?v=12`.
+
 
 ## Setup (one time)
 

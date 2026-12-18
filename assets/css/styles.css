@@ -364,3 +364,27 @@ article.card textarea:focus{outline:none;border-color:var(--gold)}
 #redeem-form .trade-row input{flex:0 1 220px}
 #admin-adjust-form select{width:100%;background:var(--midnight);border:1px solid var(--line);border-radius:9px;color:var(--ivory);padding:12px 13px;font-size:1rem;font-family:inherit}
 #symbol-results .board-row{padding:9px 4px}
+
+/* ---------- Integrated Standings ---------- */
+.board-row.medal-gold .rank{color:var(--gold);font-size:1.35rem}
+.board-row.medal-gold{border-left:3px solid var(--gold)}
+.board-row.medal-silver .rank{color:#C0C0C0;font-size:1.25rem}
+.board-row.medal-silver{border-left:3px solid #C0C0C0}
+.board-row.medal-bronze .rank{color:#B08D57;font-size:1.2rem}
+.board-row.medal-bronze{border-left:3px solid #B08D57}
+.standings-avatar{flex:none;width:38px;height:38px;border-radius:50%;
+  object-fit:cover;border:1px solid rgba(184,154,112,.5)}
+.standings-avatar.initials{display:flex;align-items:center;justify-content:center;
+  font-family:var(--serif);font-size:1.05rem;color:var(--gold);
+  background:rgba(107,38,56,.45)}
+.score-bar-row{display:flex;align-items:center;gap:10px;margin:7px 0;
+  font-size:.82rem;color:var(--stone)}
+.score-bar-row>span:first-child{flex:0 0 118px}
+.score-bar{flex:1;height:8px;border-radius:99px;background:rgba(255,255,255,.08);
+  overflow:hidden}
+.score-bar>span{display:block;height:100%;border-radius:99px;
+  background:linear-gradient(90deg,var(--burgundy),var(--gold))}
+@media (max-width:560px){
+  .score-bar-row>span:first-child{flex-basis:96px}
+  .standings-avatar{width:32px;height:32px}
+}

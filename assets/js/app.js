@@ -23,9 +23,10 @@ const SECTIONS = [
   { id: "challenge",    label: "The Challenge",phase: 3, blurb: "The Compound Challenge: check in your workout, protect the streak, climb the board." },
   { id: "business",     label: "Business",     phase: 4, blurb: "Ventures, milestones, and practical accountability for building something real." },
   { id: "league",       label: "The League",   phase: 2, blurb: "The championship board: rankings, achievements, and a permanent, auditable point ledger." },
+  { id: "standings",    label: "Standings",    phase: 3, blurb: "Overall Compound Standings: points, stock performance, and consistency combined into one score." },
   { id: "live",         label: "Live",         phase: 4, blurb: "Scheduled sessions, watch parties, and shared experiences with RSVPs." },
 ];
-const LIVE_SECTIONS = ["dashboard", "market", "gameday", "season", "grind", "faith", "challenge", "business", "league", "live"];
+const LIVE_SECTIONS = ["dashboard", "market", "gameday", "season", "grind", "faith", "challenge", "business", "league", "standings", "live"];
 
 const $ = (sel) => document.querySelector(sel);
 const cfg = window.COMPOUND_CONFIG || {};
@@ -41,6 +42,7 @@ let activeSection = "dashboard";
 let seasonAccess = false; // founding admin, or granted in season_viewers
 let leaguePeriod = "all";
 let exchangeBoard = "portfolio";
+let standingsBoard = "overall";
 
 /* ---------------- small helpers ---------------- */
 function esc(s) {
@@ -278,6 +280,7 @@ function goTo(id) {
     challenge: renderChallenge,
     business: renderBusiness,
     league: renderLeague,
+    standings: renderStandings,
     live: renderLive,
   }[id];
   if (!render) {
@@ -647,6 +650,40 @@ async function renderDashboard(main) {
     } catch (e) { seasonCard = ""; }
   }
 
+  let overallCard = "";
+  try {
+    await sb.rpc("record_standings_snapshot");
+    const { data: st, error: stErr } = await sb.rpc("compound_standings",
+      { p_group: groupId() });
+    if (stErr) throw stErr;
+    const members = (st && st.members) || [];
+    const me = members.find((m) => m.user_id === currentUser.id);
+    const stockSorted = [...members].sort((a, b) =>
+      Number(b.return_percent) - Number(a.return_percent));
+    const stockRank = stockSorted.findIndex(
+      (m) => m.user_id === currentUser.id) + 1;
+    const above = me && me.rank > 1
+      ? members.find((m) => m.rank === me.rank - 1) : null;
+    const bar = (label, score, weight) => `
+      <div class="score-bar-row"><span>${label} · ${Math.round(weight * 100)}%</span>
+        <span class="score-bar"><span style="width:${Math.min(100, Number(score))}%"></span></span>
+        <strong>${Number(score).toFixed(1)}</strong></div>`;
+    if (me) overallCard = `<article class="card championship">
+      <h3>Overall Compound Standing</h3>
+      <div class="big">#${me.rank} · ${Number(me.overall_score).toFixed(1)}</div>
+      <p class="note">Stock rank #${stockRank} (${fmtPct(me.return_percent)} return)
+        · ${me.lifetime_points} lifetime points
+        · consistency ${Number(me.consistency_score).toFixed(0)}
+        (${me.active_days} active days)${above
+          ? ` · ${(Number(above.overall_score) - Number(me.overall_score)).toFixed(1)} pts behind #${above.rank} ${esc(above.display_name)}`
+          : " · Top of The Compound."}</p>
+      ${bar("Points", me.points_score, st.weights.points)}
+      ${bar("Stock", me.stock_score, st.weights.stock)}
+      ${bar("Consistency", me.consistency_score, st.weights.consistency)}
+      <button class="btn ghost small" data-action="goto" data-target="standings">Full Standings</button>
+    </article>`;
+  } catch (e) { overallCard = ""; }
+
   let verse = null, verseDone = false;
   try { verse = await fetchScripture(); } catch (e) { verse = null; }
   verseDone = await scriptureDoneToday();
@@ -726,6 +763,7 @@ async function renderDashboard(main) {
                <p class="note">No live sessions scheduled. Put one on the calendar.</p>`}
         <button class="btn ghost small" data-action="goto" data-target="live">Open Live</button></article>
       ${seasonCard}
+      ${overallCard}
     </div>
     <div class="grid two">
       <article class="card"><h3>The League — Standings</h3>
@@ -1944,6 +1982,208 @@ async function renderLive(main) {
 }
 
 /* ---------------- The League ---------------- */
+
+/* ---------------- Overall Compound Standings ----------------
+   Server-computed (supabase/standings.sql): Overall =
+   Points*wP + Stock*wS + Consistency*wC (default 50/30/20).
+   Standings read cached quotes only — no Twelve Data credits. */
+async function renderStandings(main) {
+  let st = null, stError = null;
+  try {
+    await sb.rpc("record_standings_snapshot");
+    const { data, error } = await sb.rpc("compound_standings",
+      { p_group: groupId() });
+    if (error) throw error;
+    st = data;
+  } catch (e) { stError = e; }
+
+  let admin = null;
+  if (isFoundingAdmin() && st) {
+    try {
+      const { data, error } = await sb.rpc("standings_admin_overview");
+      if (!error) admin = data;
+    } catch (e) { admin = null; }
+  }
+
+  if (!st) {
+    main.innerHTML = pageHead("The Compound · Standings",
+      "Overall Compound Standings",
+      "Points, stock performance, and consistency — one score.") +
+      `<div class="empty"><h3>Standings not connected yet</h3>
+       <p>Run <code>supabase/standings.sql</code>, then reload.
+       ${stError ? esc(stError.message) : ""}</p></div>`;
+    return;
+  }
+
+  const members = st.members || [];
+  const me = members.find((m) => m.user_id === currentUser.id);
+  const medal = (i) => i === 0 ? " medal-gold"
+    : i === 1 ? " medal-silver" : i === 2 ? " medal-bronze" : "";
+  const move = (m) => m.rank_movement == null
+    ? `<small>— new</small>`
+    : m.rank_movement > 0 ? `<small class="gain">▲ ${m.rank_movement} (was #${m.previous_rank})</small>`
+    : m.rank_movement < 0 ? `<small class="loss">▼ ${-m.rank_movement} (was #${m.previous_rank})</small>`
+    : `<small>— held #${m.previous_rank}</small>`;
+  const avatar = (m) => m.avatar_url
+    ? `<img class="standings-avatar" src="${esc(m.avatar_url)}" alt="">`
+    : `<span class="standings-avatar initials">${esc((m.display_name || "F").slice(0, 1))}</span>`;
+
+  const boards = {
+    overall: { label: "Overall Compound",
+      sort: (a, b) => a.rank - b.rank,
+      value: (m) => Number(m.overall_score).toFixed(1),
+      detail: (m) => `Points ${Number(m.points_score).toFixed(1)} · Stock ${Number(m.stock_score).toFixed(1)} · Consistency ${Number(m.consistency_score).toFixed(1)}` },
+    stock: { label: "Stock Market",
+      sort: (a, b) => Number(b.return_percent) - Number(a.return_percent),
+      value: (m) => fmtPct(m.return_percent),
+      detail: (m) => `Stock score ${Number(m.stock_score).toFixed(1)} · return on effective capital` },
+    investor: { label: "Top Investor",
+      sort: (a, b) => Number(b.portfolio_value) - Number(a.portfolio_value),
+      value: (m) => fmtMoney(m.portfolio_value),
+      detail: (m) => `${fmtPct(m.return_percent)} return · totals only, holdings private` },
+    points: { label: "Point Leader",
+      sort: (a, b) => Number(b.lifetime_points) - Number(a.lifetime_points),
+      value: (m) => m.lifetime_points + " pts",
+      detail: (m) => `Points score ${Number(m.points_score).toFixed(1)} · lifetime earned, redemptions never subtract` },
+    consistent: { label: "Most Consistent",
+      sort: (a, b) => Number(b.consistency_score) - Number(a.consistency_score)
+        || Number(b.active_days) - Number(a.active_days),
+      value: (m) => Number(m.consistency_score).toFixed(0),
+      detail: (m) => `${m.active_days} active days in ${st.consistency_window_days} · target ${m.consistency_target}` },
+  };
+  const board = boards[standingsBoard] || boards.overall;
+  const rows = [...members].sort(board.sort).map((m, i) => `
+    <div class="board-row big-row${medal(i)}${m.user_id === currentUser.id ? " me" : ""}">
+      <span class="rank">${i + 1}</span>${avatar(m)}
+      <span class="who">${esc(m.display_name)}
+        <small>${board.detail(m)}</small>
+        ${standingsBoard === "overall" ? move(m) : ""}</span>
+      <span class="pts">${board.value(m)}</span>
+    </div>`).join("");
+  const tabBtn = (key) => `<button class="chip${standingsBoard === key ? " on" : ""}"
+    data-action="standings-board" data-board="${key}">${boards[key].label}</button>`;
+
+  const w = st.weights;
+  const adminHTML = !isFoundingAdmin() ? "" : `
+    <div class="rule"></div>
+    <h3 class="section-title">Standings Admin</h3>
+    ${!admin ? `<div class="empty"><h3>Admin data unavailable</h3>
+      <p>Run supabase/standings.sql, then reload.</p></div>` : `
+    <article class="card"><h3>Calculation Inputs</h3>
+      <div class="board" style="margin-top:14px">
+      ${admin.members.map((m) => `
+        <div class="board-row"><span class="who"><strong>#${m.rank} ${esc(m.display_name)}</strong>
+          <small>${m.lifetime_points} lifetime pts → ${Number(m.points_score).toFixed(1)}
+            · ${fmtPct(m.return_percent)} return → ${Number(m.stock_score).toFixed(1)}
+            · ${m.active_days}/${m.consistency_target} active days → ${Number(m.consistency_score).toFixed(1)}
+            · overall ${Number(m.overall_score).toFixed(1)}${m.previous_overall_score != null
+              ? ` (${Number(m.overall_change) >= 0 ? "+" : ""}${Number(m.overall_change).toFixed(1)} vs ${esc(admin.previous_snapshot_date || "prev")})` : ""}
+            ${m.unusual_change ? ` · <strong class="loss">UNUSUAL CHANGE — review</strong>` : ""}</small></span>
+          <span class="pts">${Number(m.overall_score).toFixed(1)}</span></div>`).join("")}
+      </div>
+      <p class="note small">Corrections go through the Exchange admin audited
+        adjustment form — scores themselves are never hand-edited.</p>
+    </article>
+    <form id="standings-settings-form" class="card form-card" style="margin-top:16px">
+      <h3>Scoring Weights & Caps</h3>
+      <div class="form-grid">
+        <div><label for="st-w-points">Points weight</label>
+          <input id="st-w-points" type="number" step="0.01" min="0" max="1" value="${admin.settings.weight_points}"></div>
+        <div><label for="st-w-stock">Stock weight</label>
+          <input id="st-w-stock" type="number" step="0.01" min="0" max="1" value="${admin.settings.weight_stock}"></div>
+        <div><label for="st-w-cons">Consistency weight</label>
+          <input id="st-w-cons" type="number" step="0.01" min="0" max="1" value="${admin.settings.weight_consistency}"></div>
+        <div><label for="st-cap">Points cap</label>
+          <input id="st-cap" type="number" step="1" min="1" value="${admin.settings.points_cap}"></div>
+        <div><label for="st-band">Stock band (±%)</label>
+          <input id="st-band" type="number" step="1" min="1" value="${admin.settings.stock_band_percent}"></div>
+        <div><label for="st-target">Consistency target days</label>
+          <input id="st-target" type="number" step="1" min="1" value="${admin.settings.consistency_target_days}"></div>
+      </div>
+      <label for="st-reason">Reason (required, recorded in audit log)</label>
+      <input id="st-reason" type="text" maxlength="300" required>
+      <button class="btn small" type="submit">Save Scoring Settings</button>
+      <p class="form-msg" id="st-settings-msg" role="status"></p>
+    </form>
+    <div class="grid two">
+      <article class="card"><h3>Ranking History</h3>
+        <div class="board" style="margin-top:14px">
+        ${admin.history.slice(0, 30).map((h) => `
+          <div class="board-row"><span class="who"><strong>#${h.rank} ${esc(h.display_name)}</strong>
+            <small>${esc(h.snapshot_date)} · P ${Number(h.points_score).toFixed(0)}
+              · S ${Number(h.stock_score).toFixed(0)}
+              · C ${Number(h.consistency_score).toFixed(0)}</small></span>
+            <span class="pts">${Number(h.overall_score).toFixed(1)}</span></div>`).join("")
+          || `<p class="note">First snapshot records today.</p>`}
+        </div></article>
+      <article class="card"><h3>Audit Log</h3>
+        <div class="board" style="margin-top:14px">
+        ${admin.audit_log.slice(0, 20).map((a) => `
+          <div class="board-row"><span class="who"><strong>${esc(a.action)}</strong>
+            <small>${esc(JSON.stringify(a.details))} · ${fmtWhen(a.created_at)}</small></span></div>`).join("")
+          || `<p class="note">No scoring changes recorded.</p>`}
+        </div></article>
+    </div>`}`;
+
+  main.innerHTML = `
+    ${pageHead("The Compound · Standings", "Overall Compound Standings",
+      "Participation, consistency, and investing — one connected score. Server-computed from verified records only.")}
+    ${me ? `<article class="card championship"><h3>Your Standing</h3>
+      <div class="big">#${me.rank} of ${members.length} · ${Number(me.overall_score).toFixed(1)}</div>
+      <p class="note">Points ${Number(me.points_score).toFixed(1)} · Stock ${Number(me.stock_score).toFixed(1)}
+        (${fmtPct(me.return_percent)}) · Consistency ${Number(me.consistency_score).toFixed(1)}
+        · ${me.lifetime_points} lifetime points</p></article>` : ""}
+    <div class="period-row" style="margin-top:16px">
+      ${Object.keys(boards).map(tabBtn).join("")}
+    </div>
+    <article class="card championship"><h3>${board.label}</h3>
+      <div class="board" style="margin-top:14px">${rows}</div>
+      <p class="note small">Movement vs previous snapshot${st.previous_snapshot_date
+        ? ` (${esc(st.previous_snapshot_date)})` : " — first snapshot today"}.
+        Holdings and cash detail stay private.</p>
+    </article>
+    <article class="card" style="margin-top:16px"><h3>How Scoring Works</h3>
+      <p class="note"><strong>Overall = Points × ${Math.round(w.points * 100)}%
+        + Stock × ${Math.round(w.stock * 100)}%
+        + Consistency × ${Math.round(w.consistency * 100)}%</strong>, each 0–100.</p>
+      <p class="note"><strong>Points:</strong> lifetime earned on a log curve
+        capped at ${st.points_cap} — early points matter most, and redeeming
+        points for virtual cash never lowers your score.</p>
+      <p class="note"><strong>Stock:</strong> % return on effective capital
+        (start + redeemed + admin cash), mapped −${Number(st.stock_band_percent)}% → 0,
+        0% → 50, +${Number(st.stock_band_percent)}% → 100. Depositing virtual
+        cash cannot inflate it. Holdings valued at latest cached quotes.</p>
+      <p class="note"><strong>Consistency:</strong> active days in the last
+        ${st.consistency_window_days} days vs a ${st.consistency_target_days}-day
+        target (prorated for new members). An active day is a workout
+        check-in, goal completion, Scripture completion, Game Day
+        prediction, or completed business milestone.</p>
+    </article>
+    ${adminHTML}`;
+
+  const form = $("#standings-settings-form");
+  if (form) form.addEventListener("submit", async (e) => {
+    e.preventDefault(); busy(form, true);
+    try {
+      const { error } = await sb.rpc("admin_set_standings_settings", {
+        p_weight_points: Number($("#st-w-points").value),
+        p_weight_stock: Number($("#st-w-stock").value),
+        p_weight_consistency: Number($("#st-w-cons").value),
+        p_points_cap: Number($("#st-cap").value),
+        p_stock_band_percent: Number($("#st-band").value),
+        p_consistency_target_days: Number($("#st-target").value),
+        p_reason: $("#st-reason").value,
+      });
+      if (error) throw error;
+      toast("Scoring settings saved and audited.");
+      goTo("standings");
+    } catch (err) {
+      setMsg("st-settings-msg", err.message || String(err));
+      busy(form, false);
+    }
+  });
+}
+
 async function renderLeague(main) {
   const [roster, ledger, achRes, memberAchRes, streaksRes] = await Promise.all([
     loadRoster(),
@@ -3801,6 +4041,12 @@ document.addEventListener("click", async (e) => {
           portfolioSummary(bundle.portfolio, bundle.holdings, cached), true);
       } catch (e) { /* best-effort */ }
       goTo("market");
+      return;
+    }
+
+    if (action === "standings-board") {
+      standingsBoard = btn.dataset.board;
+      goTo("standings");
       return;
     }
 
