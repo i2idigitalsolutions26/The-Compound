@@ -525,7 +525,7 @@ begin
                                  where user_id = p_user), 0)),
     'ventures', coalesce((
       select jsonb_agg(jsonb_build_object(
-        'name', name, 'stage', stage, 'status', status)
+        'name', name, 'stage', status, 'status', status)
         order by created_at)
       from public.business_projects
       where group_id = v_group and owner_id = p_user

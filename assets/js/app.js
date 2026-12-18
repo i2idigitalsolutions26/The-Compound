@@ -821,7 +821,10 @@ async function openMemberProfile(userId) {
     const { data, error } = await sb.rpc("member_profile",
       { p_user: userId });
     if (error) throw error;
-    const m = data.identity || identityOf(userId);
+    const m = (data && data.identity) || identityOf(userId);
+    data = data || {};
+    data.workouts = data.workouts
+      || { total: 0, goal_streak: 0, goal_longest: 0 };
     identityLadder = data.ladder || identityLadder;
     const bar = (label, score) => `
       <div class="score-bar-row"><span>${label}</span>
