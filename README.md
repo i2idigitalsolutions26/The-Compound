@@ -61,10 +61,12 @@ This is an independent brand. No i2i Digital Solutions branding anywhere.
   mark-complete for 10 points once per day, private-by-default
   journals/reflections/favorite verses/milestones, and prayer
   intentions with shared toggle + answered tracking.
-- **The League** — championship board (all-time / weekly / monthly,
-  antique gold for #1), points by category, recent ledger,
-  achievements (Founding Member, First Rep, Seven Straight, Rooted,
-  Century Club), Hall of Fame honest empty state.
+- **The League** — the one championship section (merged with
+  Standings 2026-12-18, see Integrated Standings below): Overall
+  Compound Standings + five leaderboards, weekly/monthly Points
+  Race, points by category, recent ledger, achievements (Founding
+  Member, First Rep, Seven Straight, Rooted, Century Club), Hall
+  of Fame honest empty state.
 - **Point integrity** (`supabase/phase2.sql`) — all awards go
   through security-definer functions (`complete_goal`,
   `complete_scripture`); clients cannot write `point_ledger`,
@@ -342,8 +344,13 @@ balances were preserved; nobody restarted at 20 points / $0.
 ## Integrated Standings (2026-12-18)
 
 One **Overall Compound Score** (0–100) per member, computed
-server-side (`supabase/standings.sql`), shown in the new
-**Standings** section and on the Dashboard:
+server-side (`supabase/standings.sql`), shown at the top of
+**The League** (League and Standings merged into one section
+2026-12-18 — single nav entry; the old all-time League board was
+removed because it duplicated the Point Leader tab, while the
+weekly/monthly Points Race, category breakdown, recent ledger,
+achievements, and Hall of Fame were kept below the standings)
+and on the Dashboard:
 
 `Overall = Points × 50% + Stock × 30% + Consistency × 20%`
 (weights admin-adjustable with a required reason + audit entry).
@@ -368,7 +375,7 @@ server-side (`supabase/standings.sql`), shown in the new
 Separate boards: Overall Compound, Stock Market (best % return),
 Top Investor (portfolio value), Point Leader (lifetime points),
 Most Consistent. Daily snapshots (`standings_snapshots`,
-idempotent per ET day, recorded on Standings/Dashboard load)
+idempotent per ET day, recorded on League/Dashboard load)
 drive rank movement and previous rank; history is preserved.
 Standings expose scores/ranks/totals only — holdings and cash
 detail stay private. Admin (founding admin only) sees category
@@ -377,7 +384,7 @@ points vs previous snapshot), and weight/cap settings; score
 corrections go through the existing audited Exchange adjustment,
 never hand-edited scores. Run `supabase/standings.sql` once after
 exchange.sql (idempotent; backfills today's snapshot), deploy
-frontend `?v=12`.
+frontend `?v=12` (merged League layout `?v=13`, no schema change).
 
 
 ## Setup (one time)

@@ -22,11 +22,10 @@ const SECTIONS = [
   { id: "faith",        label: "Faith",        phase: 2, blurb: "Daily Scripture from a licensed source, private journals, and prayer intentions you control." },
   { id: "challenge",    label: "The Challenge",phase: 3, blurb: "The Compound Challenge: check in your workout, protect the streak, climb the board." },
   { id: "business",     label: "Business",     phase: 4, blurb: "Ventures, milestones, and practical accountability for building something real." },
-  { id: "league",       label: "The League",   phase: 2, blurb: "The championship board: rankings, achievements, and a permanent, auditable point ledger." },
-  { id: "standings",    label: "Standings",    phase: 3, blurb: "Overall Compound Standings: points, stock performance, and consistency combined into one score." },
+  { id: "league",       label: "The League",   phase: 2, blurb: "One championship board: Overall Compound Standings (points, stock performance, consistency), every leaderboard, achievements, and the permanent point ledger." },
   { id: "live",         label: "Live",         phase: 4, blurb: "Scheduled sessions, watch parties, and shared experiences with RSVPs." },
 ];
-const LIVE_SECTIONS = ["dashboard", "market", "gameday", "season", "grind", "faith", "challenge", "business", "league", "standings", "live"];
+const LIVE_SECTIONS = ["dashboard", "market", "gameday", "season", "grind", "faith", "challenge", "business", "league", "live"];
 
 const $ = (sel) => document.querySelector(sel);
 const cfg = window.COMPOUND_CONFIG || {};
@@ -40,7 +39,7 @@ let currentProfile = null;
 let currentMembership = null;
 let activeSection = "dashboard";
 let seasonAccess = false; // founding admin, or granted in season_viewers
-let leaguePeriod = "all";
+let leaguePeriod = "week";
 let exchangeBoard = "portfolio";
 let standingsBoard = "overall";
 
@@ -280,7 +279,6 @@ function goTo(id) {
     challenge: renderChallenge,
     business: renderBusiness,
     league: renderLeague,
-    standings: renderStandings,
     live: renderLive,
   }[id];
   if (!render) {
@@ -680,7 +678,7 @@ async function renderDashboard(main) {
       ${bar("Points", me.points_score, st.weights.points)}
       ${bar("Stock", me.stock_score, st.weights.stock)}
       ${bar("Consistency", me.consistency_score, st.weights.consistency)}
-      <button class="btn ghost small" data-action="goto" data-target="standings">Full Standings</button>
+      <button class="btn ghost small" data-action="goto" data-target="league">Full League Standings</button>
     </article>`;
   } catch (e) { overallCard = ""; }
 
@@ -766,9 +764,9 @@ async function renderDashboard(main) {
       ${overallCard}
     </div>
     <div class="grid two">
-      <article class="card"><h3>The League — Standings</h3>
+      <article class="card"><h3>The League — Points</h3>
         <div class="board" style="margin-top:14px">${boardRows}</div>
-        <button class="btn ghost small" data-action="goto" data-target="league">Full Championship Board</button>
+        <button class="btn ghost small" data-action="goto" data-target="league">Open The League</button>
       </article>
       <article class="card"><h3>Today's Focus</h3>
         <div style="margin-top:12px">${goalRows}</div>
@@ -1981,13 +1979,14 @@ async function renderLive(main) {
   });
 }
 
-/* ---------------- The League ---------------- */
-
-/* ---------------- Overall Compound Standings ----------------
-   Server-computed (supabase/standings.sql): Overall =
-   Points*wP + Stock*wS + Consistency*wC (default 50/30/20).
-   Standings read cached quotes only — no Twelve Data credits. */
-async function renderStandings(main) {
+/* ---------------- The League (merged with Standings 2026-12-18) ----------------
+   One championship section: Overall Compound Standings + the five
+   leaderboards on top, then the weekly/monthly Points Race, points
+   by category, recent ledger, achievements, Hall of Fame, How
+   Scoring Works, and Standings Admin. The old all-time League
+   board duplicated the Point Leader tab, so it was removed —
+   all-time points rank once, on that tab. No schema change. */
+async function standingsSection() {
   let st = null, stError = null;
   try {
     await sb.rpc("record_standings_snapshot");
@@ -2006,13 +2005,10 @@ async function renderStandings(main) {
   }
 
   if (!st) {
-    main.innerHTML = pageHead("The Compound · Standings",
-      "Overall Compound Standings",
-      "Points, stock performance, and consistency — one score.") +
-      `<div class="empty"><h3>Standings not connected yet</h3>
+    return { top: `<div class="empty"><h3>Overall standings not connected yet</h3>
        <p>Run <code>supabase/standings.sql</code>, then reload.
-       ${stError ? esc(stError.message) : ""}</p></div>`;
-    return;
+       ${stError ? esc(stError.message) : ""}</p></div>`,
+      how: "", admin: "", bind: () => {} };
   }
 
   const members = st.members || [];
@@ -2125,9 +2121,7 @@ async function renderStandings(main) {
         </div></article>
     </div>`}`;
 
-  main.innerHTML = `
-    ${pageHead("The Compound · Standings", "Overall Compound Standings",
-      "Participation, consistency, and investing — one connected score. Server-computed from verified records only.")}
+  const topHTML = `
     ${me ? `<article class="card championship"><h3>Your Standing</h3>
       <div class="big">#${me.rank} of ${members.length} · ${Number(me.overall_score).toFixed(1)}</div>
       <p class="note">Points ${Number(me.points_score).toFixed(1)} · Stock ${Number(me.stock_score).toFixed(1)}
@@ -2141,7 +2135,8 @@ async function renderStandings(main) {
       <p class="note small">Movement vs previous snapshot${st.previous_snapshot_date
         ? ` (${esc(st.previous_snapshot_date)})` : " — first snapshot today"}.
         Holdings and cash detail stay private.</p>
-    </article>
+    </article>`;
+  const howHTML = `
     <article class="card" style="margin-top:16px"><h3>How Scoring Works</h3>
       <p class="note"><strong>Overall = Points × ${Math.round(w.points * 100)}%
         + Stock × ${Math.round(w.stock * 100)}%
@@ -2158,9 +2153,9 @@ async function renderStandings(main) {
         target (prorated for new members). An active day is a workout
         check-in, goal completion, Scripture completion, Game Day
         prediction, or completed business milestone.</p>
-    </article>
-    ${adminHTML}`;
+    </article>`;
 
+  const bind = () => {
   const form = $("#standings-settings-form");
   if (form) form.addEventListener("submit", async (e) => {
     e.preventDefault(); busy(form, true);
@@ -2176,15 +2171,18 @@ async function renderStandings(main) {
       });
       if (error) throw error;
       toast("Scoring settings saved and audited.");
-      goTo("standings");
+      goTo("league");
     } catch (err) {
       setMsg("st-settings-msg", err.message || String(err));
       busy(form, false);
     }
   });
+  };
+  return { top: topHTML, how: howHTML, admin: adminHTML, bind };
 }
 
-async function renderLeague(main) {
+
+async function leagueSection() {
   const [roster, ledger, achRes, memberAchRes, streaksRes] = await Promise.all([
     loadRoster(),
     loadLedger(1000),
@@ -2208,8 +2206,7 @@ async function renderLeague(main) {
   weekStart.setDate(now.getDate() - ((now.getDay() + 6) % 7));
   weekStart.setHours(0, 0, 0, 0);
   const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-  const since = leaguePeriod === "week" ? weekStart
-    : leaguePeriod === "month" ? monthStart : null;
+  const since = leaguePeriod === "month" ? monthStart : weekStart;
   const board = standings(roster, ledger, since);
 
   const periodBtn = (key, label) =>
@@ -2253,15 +2250,17 @@ async function renderLeague(main) {
       <small>${esc(ACTIVITY_LABELS[r.activity_type] || r.activity_type)}${r.note ? " · " + esc(r.note) : ""} · ${fmtWhen(r.created_at)}</small></span>
       <span class="pts">${r.points > 0 ? "+" : ""}${r.points}</span></div>`).join("");
 
-  main.innerHTML = `
-    ${pageHead("The Compound · The League", "The League",
-      "The championship board. Every point comes from the permanent ledger — server-awarded, duplicate-proof, auditable.")}
-    <div class="period-row">${periodBtn("all", "All-Time")}${periodBtn("week", "This Week")}${periodBtn("month", "This Month")}</div>
-    <article class="card championship"><h3>Championship Board</h3>
+  const pointsHTML = `
+    <div class="rule"></div>
+    <h3 class="section-title">Points Race</h3>
+    <div class="period-row">${periodBtn("week", "This Week")}${periodBtn("month", "This Month")}</div>
+    <article class="card championship"><h3>${leaguePeriod === "month" ? "This Month" : "This Week"}</h3>
       <div class="board" style="margin-top:14px">${boardRows}</div>
       ${board.every((m) => m.points === 0)
         ? `<p class="note" style="margin-top:12px">No points on the board yet in this period. First goal or Scripture completion takes the lead.</p>` : ""}
     </article>
+    <p class="note small">All-time points live on the Point Leader board above — one ranking, shown once.</p>`;
+  const restHTML = `
     <div class="grid two">
       <article class="card"><h3>Your Points by Category</h3>
         <div class="board" style="margin-top:14px">
@@ -2282,6 +2281,23 @@ async function renderLeague(main) {
     <h3 class="section-title">Hall of Fame</h3>
     <div class="empty"><h3>History starts now</h3>
       <p>Season champions and milestone moments will be enshrined here as the brotherhood makes them. Nothing to display yet — and nothing invented.</p></div>`;
+  return { points: pointsHTML, rest: restHTML };
+}
+
+
+async function renderLeague(main) {
+  const [standingsPart, leaguePart] = await Promise.all([
+    standingsSection(), leagueSection(),
+  ]);
+  main.innerHTML = `
+    ${pageHead("The Compound · The League", "The League",
+      "One championship board. Overall standings combine points, stock performance, and consistency; every point comes from the permanent ledger — server-awarded, duplicate-proof, auditable.")}
+    ${standingsPart.top}
+    ${leaguePart.points}
+    ${leaguePart.rest}
+    ${standingsPart.how}
+    ${standingsPart.admin}`;
+  standingsPart.bind();
 }
 
 /* ---------------- The Market (Phase 3) ----------------
@@ -4046,7 +4062,7 @@ document.addEventListener("click", async (e) => {
 
     if (action === "standings-board") {
       standingsBoard = btn.dataset.board;
-      goTo("standings");
+      goTo("league");
       return;
     }
 
