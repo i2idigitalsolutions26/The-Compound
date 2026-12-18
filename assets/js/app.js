@@ -538,7 +538,10 @@ async function renderDashboard(main) {
   const dashSymbols = dashHoldings.map((h) => h.symbol);
   let dashQuotes = await loadCachedQuotes(dashSymbols);
   if (marketConnected && dashSymbols.length) {
-    dashQuotes = { ...dashQuotes, ...(await fetchQuotes(dashSymbols)) };
+    const stale = staleQuoteSymbols(dashSymbols, dashQuotes, 5 * 60000, 4);
+    if (stale.length && tdCanSpendBackground(stale.length)) {
+      dashQuotes = { ...dashQuotes, ...(await fetchQuotes(stale)) };
+    }
   }
   const dashSummary = portfolioSummary(portfolioRes.data, dashHoldings, dashQuotes);
   const quoteAges = Object.values(dashQuotes)
@@ -2051,7 +2054,23 @@ function fmtPct(n) {
 function gainClass(n) { return Number(n) > 0 ? "gain" : Number(n) < 0 ? "loss" : ""; }
 function validSymbol(s) { return /^[A-Z][A-Z0-9.\-]{0,9}$/.test(s); }
 
-async function tdFetch(path) {
+/* Twelve Data free tier: 8 credits/minute, charged per symbol.
+   Background work (daily scan, holdings/watchlist refresh, chart)
+   must never spend the last credits a founder needs to get a
+   trade quote — that starved a live buy on 2026-12-18. Reserve
+   2 credits/minute for user-initiated quotes. */
+const tdSpendLog = [];
+function tdSpentLastMinute() {
+  const cutoff = Date.now() - 60000;
+  while (tdSpendLog.length && tdSpendLog[0] < cutoff) tdSpendLog.shift();
+  return tdSpendLog.length;
+}
+function tdCanSpendBackground(credits) {
+  return tdSpentLastMinute() + credits <= 6;
+}
+async function tdFetch(path, credits) {
+  const n = Math.max(1, credits || 1);
+  for (let i = 0; i < n; i++) tdSpendLog.push(Date.now());
   const res = await fetch("https://api.twelvedata.com/" + path +
     (path.includes("?") ? "&" : "?") + "apikey=" + encodeURIComponent(TD_KEY));
   if (!res.ok) throw new Error("Market data source unavailable (" + res.status + ")");
@@ -2085,7 +2104,7 @@ function normalizeQuote(symbol, d) {
 }
 async function fetchQuote(symbol) {
   if (!marketConnected) throw new Error("Market data is not connected yet");
-  const data = await tdFetch("quote?symbol=" + encodeURIComponent(symbol));
+  const data = await tdFetch("quote?symbol=" + encodeURIComponent(symbol), 1);
   const q = normalizeQuote(symbol, data);
   if (!q) throw new Error("No quote found for " + symbol);
   cacheQuote(q);
@@ -2098,7 +2117,7 @@ async function fetchQuotes(symbols) {
   if (!marketConnected || !symbols.length) return out;
   try {
     const data = await tdFetch("quote?symbol=" +
-      symbols.map(encodeURIComponent).join(","));
+      symbols.map(encodeURIComponent).join(","), symbols.length);
     if (symbols.length === 1) {
       const q = normalizeQuote(symbols[0], data);
       if (q) out[symbols[0]] = q;
@@ -2127,7 +2146,7 @@ function cacheQuote(q) {
 }
 async function fetchHistory(symbol) {
   const data = await tdFetch("time_series?symbol=" +
-    encodeURIComponent(symbol) + "&interval=1day&outputsize=90");
+    encodeURIComponent(symbol) + "&interval=1day&outputsize=90", 1);
   const values = (data.values || [])
     .map((v) => ({ date: v.datetime, close: Number(v.close) }))
     .filter((v) => v.close > 0)
@@ -2190,6 +2209,18 @@ async function loadPortfolioBundle() {
   }
   return { portfolio, holdings };
 }
+function staleQuoteSymbols(symbols, cached, maxAgeMs, cap) {
+  // Only refresh symbols with no cached quote or a cache older
+  // than maxAgeMs, holdings first (caller order), capped so a
+  // page load can never burn the whole minute's credits.
+  const now = Date.now();
+  return symbols.filter((sym) => {
+    const q = cached[sym];
+    if (!q || !q.asOf) return true;
+    const t = Date.parse(q.asOf);
+    return !isFinite(t) || now - t > maxAgeMs;
+  }).slice(0, cap);
+}
 async function loadCachedQuotes(symbols) {
   const out = {};
   if (!symbols.length) return out;
@@ -2237,9 +2268,10 @@ function portfolioSummary(portfolio, holdings, quotes) {
    missing fields simply contribute nothing. This is a movers
    list for research/paper trading, NOT financial advice. */
 const WATCH_UNIVERSE = [
-  "AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "JPM", "COST",
-]; // 8 symbols = the free tier's 8 credits/minute; a 12-symbol batch
-   // was verified live to 429. V/BRK.B dropped for the same reason.
+  "AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META",
+]; // 6 symbols, not 8: an 8-symbol scan spends the free tier's
+   // whole 8 credits/minute and starves trade quotes that minute
+   // (2026-12-18). JPM/COST dropped to keep a 2-credit reserve.
 
 async function recordSnapshot(summary, force) {
   try {
@@ -2387,8 +2419,18 @@ async function loadStocksToWatch() {
     }
     // One batch request for the whole universe — the only scan
     // spend of the day; the result is cached for the group.
+    // Defer rather than spend credits a trade quote may need;
+    // the next Market load (refresh now freshness-gated) retries.
+    if (!tdCanSpendBackground(WATCH_UNIVERSE.length)) {
+      const lastDate = rows.length ? rows[0].scan_date : null;
+      return {
+        rows: lastDate ? rows.filter((r) => r.scan_date === lastDate).slice(0, 5) : [],
+        scanDate: lastDate, stale: true,
+        error: "Today's scan is deferred a minute to keep quote credits free for trading — reload shortly.",
+      };
+    }
     const data = await tdFetch("quote?symbol=" +
-      WATCH_UNIVERSE.map(encodeURIComponent).join(","));
+      WATCH_UNIVERSE.map(encodeURIComponent).join(","), WATCH_UNIVERSE.length);
     const scored = [];
     WATCH_UNIVERSE.forEach((symbol) => {
       const raw = WATCH_UNIVERSE.length === 1 ? data : data[symbol];
@@ -2510,8 +2552,10 @@ async function renderMarket(main) {
   ])];
   let quotes = await loadCachedQuotes(symbols);
   if (marketConnected && symbols.length) {
-    const fresh = await fetchQuotes(symbols);
-    quotes = { ...quotes, ...fresh };
+    const stale = staleQuoteSymbols(symbols, quotes, 5 * 60000, 4);
+    if (stale.length && tdCanSpendBackground(stale.length)) {
+      quotes = { ...quotes, ...(await fetchQuotes(stale)) };
+    }
   }
   const summary = portfolioSummary(portfolio, holdings, quotes);
 
@@ -2712,7 +2756,17 @@ async function renderMarket(main) {
     slot.innerHTML = `<div class="empty"><h3>Pulling ${esc(symbol)}…</h3>
       <p>Real quote, real source.</p></div>`;
     try {
-      const q = await fetchQuote(symbol);
+      let q;
+      try {
+        q = await fetchQuote(symbol);
+      } catch (e1) {
+        if (!/429|rate|limit|credit/i.test(e1.message || "")) throw e1;
+        slot.innerHTML = `<div class="empty"><h3>Quote credits busy</h3>
+          <p>Retrying ${esc(symbol)} automatically in about a minute.
+          Don't refresh — refreshing spends more credits.</p></div>`;
+        await new Promise((r) => setTimeout(r, 65000));
+        q = await fetchQuote(symbol);
+      }
       marketQuote = q;
       const holding = holdings.find((h) => h.symbol === symbol) || null;
       slot.innerHTML = quoteCardHTML(q, holding);
@@ -2727,6 +2781,7 @@ async function renderMarket(main) {
       sharesInput.addEventListener("input", updateEstimate);
       updateEstimate();
       try {
+        if (!tdCanSpendBackground(1)) throw new Error("deferred");
         const history = await fetchHistory(symbol);
         const chartSlot = $("#chart-slot");
         if (chartSlot) {
