@@ -15,7 +15,7 @@
 
 const SECTIONS = [
   { id: "dashboard",    label: "Dashboard",    phase: 2, blurb: "The private headquarters: activity feed, daily focus, and the state of the brotherhood at a glance." },
-  { id: "market",       label: "The Market",   phase: 3, blurb: "Paper trading on real prices. Every founder starts with $2,000 in virtual capital — percentage return decides, not account size." },
+  { id: "market",       label: "The Exchange", phase: 3, blurb: "The Compound Stock Market Exchange: simulated trading on real prices, Compound Points for verified trading activity, and a brotherhood leaderboard. No real money, ever." },
   { id: "gameday",      label: "Game Day",     phase: 3, blurb: "Real schedules, predictions that lock at game time, scored 10 / 20 / 50. No invented scores, ever." },
   { id: "season",       label: "The Season",   phase: 4, blurb: "Northwestern Girls Basketball — scores, record, and schedule, shared by the founding admin with selected members." },
   { id: "grind",        label: "The Grind",    phase: 2, blurb: "Goals, streaks, and accountability. Daily goals 10 points, weekly 25, seven-day streak 50." },
@@ -40,6 +40,7 @@ let currentMembership = null;
 let activeSection = "dashboard";
 let seasonAccess = false; // founding admin, or granted in season_viewers
 let leaguePeriod = "all";
+let exchangeBoard = "portfolio";
 
 /* ---------------- small helpers ---------------- */
 function esc(s) {
@@ -333,6 +334,7 @@ function standings(roster, ledger, since) {
   const totals = {};
   roster.forEach((m) => { totals[m.user_id] = 0; });
   ledger.forEach((row) => {
+    if (row.activity_type === "exchange_redemption") return;
     if (since && new Date(row.created_at) < since) return;
     if (totals[row.user_id] == null) totals[row.user_id] = 0;
     totals[row.user_id] += row.points;
@@ -346,7 +348,26 @@ const ACTIVITY_LABELS = {
   seven_day_streak: "Streak bonuses", daily_scripture: "Daily Scripture",
   correct_winner: "Game Day picks", winner_margin_within_5: "Game Day picks",
   exact_score: "Game Day picks", business_milestone: "Business",
-  weekly_stock_review: "The Market", research_thesis: "The Market",
+  weekly_stock_review: "The Exchange", research_thesis: "The Exchange",
+  exchange_welcome: "The Exchange", exchange_buy: "The Exchange",
+  exchange_sell_profit: "The Exchange", exchange_hold_7: "The Exchange",
+  exchange_hold_30: "The Exchange", exchange_profit_5: "The Exchange",
+  exchange_profit_10: "The Exchange", exchange_cycle_bonus: "The Exchange",
+  exchange_redemption: "The Exchange", admin_adjustment: "Admin correction",
+};
+const EXCHANGE_ACTIVITY_LABELS = {
+  exchange_welcome: "Exchange welcome grant",
+  exchange_buy: "Opened a new position",
+  exchange_sell_profit: "Sold at a profit",
+  exchange_hold_7: "Held a position 7 days",
+  exchange_hold_30: "Held a position 30 days",
+  exchange_profit_5: "Position reached 5% profit",
+  exchange_profit_10: "Position reached 10% profit",
+  exchange_cycle_bonus: "Profitable cycle bonus",
+  exchange_redemption: "Redeemed points for virtual cash",
+  admin_adjustment: "Audited admin correction",
+  weekly_stock_review: "Weekly stock review",
+  research_thesis: "Research thesis",
 };
 
 /* ---------------- daily Scripture (World English Bible) ----------------
@@ -677,7 +698,7 @@ async function renderDashboard(main) {
             ? ` · quotes as of ${new Date(quotesAsOf).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`
             : ""}</p>
         ${dashSpark}
-        <button class="btn ghost small" data-action="goto" data-target="market">Open The Market</button></article>
+        <button class="btn ghost small" data-action="goto" data-target="market">Open The Exchange</button></article>
       <article class="card"><h3>The Challenge</h3>
         ${challengeReady
           ? `<div class="big">${challengeToday ? esc(challengeToday.workout_type) + " ✓" : "Not yet"}</div>
@@ -1990,7 +2011,7 @@ async function renderLeague(main) {
   const recentRows = ledger.slice(0, 15).map((r) => `
     <div class="board-row"><span class="who">${esc(nameOf(r.user_id))}
       <small>${esc(ACTIVITY_LABELS[r.activity_type] || r.activity_type)}${r.note ? " · " + esc(r.note) : ""} · ${fmtWhen(r.created_at)}</small></span>
-      <span class="pts">+${r.points}</span></div>`).join("");
+      <span class="pts">${r.points > 0 ? "+" : ""}${r.points}</span></div>`).join("");
 
   main.innerHTML = `
     ${pageHead("The Compound · The League", "The League",
@@ -2183,10 +2204,13 @@ function quoteCardHTML(q, holding) {
       ? " · as of " + new Date(q.asOf).toLocaleString("en-US",
           { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
       : ""} · delayed data, not a live feed</p>
-    ${holding ? `<p class="note">You hold ${Number(holding.shares)} shares · avg cost ${fmtPrice(holding.average_cost)}</p>` : ""}
+    ${holding ? `<p class="note">You hold ${Number(holding.shares)} shares · avg cost ${fmtPrice(holding.average_cost)} · position value ${fmtMoney(Number(holding.shares) * q.price)}</p>` : ""}
     <div class="trade-row">
-      <div><label for="trade-shares">Shares</label>
+      <div><label for="trade-shares">Shares (fractional ok)</label>
         <input id="trade-shares" type="number" min="0" step="any" value="1"></div>
+      <div><label for="trade-dollars">Or dollar amount</label>
+        <input id="trade-dollars" type="number" min="0" step="any"
+          placeholder="${fmtMoney(q.price)}"></div>
       <button class="btn small" data-action="trade" data-side="buy">Buy</button>
       <button class="btn ghost small" data-action="trade" data-side="sell">Sell</button>
       <button class="chip" data-action="watch-add-symbol" data-symbol="${esc(q.symbol)}">+ Watchlist</button>
@@ -2241,7 +2265,11 @@ async function loadCachedQuotes(symbols) {
 }
 function portfolioSummary(portfolio, holdings, quotes) {
   const cash = portfolio ? Number(portfolio.cash_balance) : 2000;
-  const start = portfolio ? Number(portfolio.starting_capital) : 2000;
+  const start = portfolio
+    ? Number(portfolio.starting_capital)
+      + Number(portfolio.redeemed_cash_total || 0)
+      + Number(portfolio.admin_cash_adjustment_total || 0)
+    : 2000;
   let holdingsValue = 0, unpriced = 0;
   holdings.forEach((h) => {
     const q = quotes[h.symbol];
@@ -2511,17 +2539,40 @@ function stocksToWatchHTML(watch) {
 }
 
 async function renderMarket(main) {
-  const [roster, bundle, txnRes, watchRes, researchRes] = await Promise.all([
+  // Exchange state first: banks the one-time 20-point welcome
+  // grant on first visit (idempotent, ledger-recorded).
+  let exchange = null, exchangeError = null;
+  try {
+    const { data, error } = await sb.rpc("exchange_state");
+    if (error) throw error;
+    exchange = data;
+    if (exchange.welcome_points_awarded > 0) {
+      setTimeout(() => toast(
+        `Welcome to The Exchange · +${exchange.welcome_points_awarded} Compound Points`), 350);
+    }
+  } catch (e) { exchangeError = e; }
+
+  const [roster, bundle, txnRes, watchRes, researchRes,
+         ledgerRes, cashLedgerRes, positionsRes] = await Promise.all([
     loadRoster(),
     loadPortfolioBundle(),
     sb.from("market_transactions").select("*")
       .eq("user_id", currentUser.id)
-      .order("created_at", { ascending: false }).limit(20),
+      .order("created_at", { ascending: false }).limit(50),
     sb.from("watchlists").select("*, watchlist_items(*)")
       .eq("user_id", currentUser.id).order("created_at"),
     sb.from("investment_research").select("*")
       .eq("group_id", groupId())
       .order("created_at", { ascending: false }).limit(30),
+    sb.from("point_ledger").select("*")
+      .eq("user_id", currentUser.id)
+      .order("created_at", { ascending: false }).limit(100),
+    sb.from("virtual_cash_ledger").select("*")
+      .eq("user_id", currentUser.id)
+      .order("created_at", { ascending: false }).limit(50),
+    sb.from("stock_positions").select("*")
+      .eq("user_id", currentUser.id)
+      .order("opened_at", { ascending: false }).limit(50),
   ]);
   if (txnRes.error) throw txnRes.error;
   if (watchRes.error) throw watchRes.error;
@@ -2529,12 +2580,14 @@ async function renderMarket(main) {
   const { portfolio, holdings } = bundle;
   const transactions = txnRes.data || [];
   const research = researchRes.data || [];
+  const myLedger = ledgerRes.data || [];
+  const cashLedger = cashLedgerRes.data || [];
+  const positions = positionsRes.data || [];
   const nameOf = (id) => {
     const m = roster.find((x) => x.user_id === id);
     return m ? m.name : "A founder";
   };
 
-  // Ensure a default watchlist exists.
   let watchlists = watchRes.data || [];
   if (!watchlists.length) {
     const { data: created, error } = await sb.from("watchlists")
@@ -2545,7 +2598,8 @@ async function renderMarket(main) {
   const watchItems = watchlists.flatMap((w) =>
     (w.watchlist_items || []).map((i) => ({ ...i, watchlist_id: w.id })));
 
-  // Quotes: cached first, refreshed live when a key is configured.
+  // Quotes: cached first, refreshed live within the credit budget
+  // (v10 quote-starvation fix preserved).
   const symbols = [...new Set([
     ...holdings.map((h) => h.symbol),
     ...watchItems.map((i) => i.symbol),
@@ -2558,9 +2612,33 @@ async function renderMarket(main) {
     }
   }
   const summary = portfolioSummary(portfolio, holdings, quotes);
+  const unrealized = holdings.reduce((sum, h) => {
+    const q = quotes[h.symbol];
+    return q ? sum + Number(h.shares) * (q.price - Number(h.average_cost))
+             : sum;
+  }, 0);
+  const realized = exchange ? Number(exchange.realized_pnl)
+    : Number((portfolio && portfolio.realized_pnl) || 0);
+  const pointsBalance = exchange ? exchange.points_balance : 0;
 
-  // Phase 3b: record a throttled snapshot when we have quotes
-  // (or no holdings to price), then load graph + daily scan.
+  // Holding/profit milestones check on load (server-side, once each).
+  if (exchange && holdings.length) {
+    try {
+      const { data: ms } = await sb.rpc("check_exchange_milestones", {
+        p_quotes: holdings.map((h) => {
+          const q = quotes[h.symbol];
+          return q ? { symbol: h.symbol, price: q.price, as_of: q.asOf }
+                   : { symbol: h.symbol, price: null, as_of: null };
+        }),
+      });
+      if (ms && ms.points_awarded > 0) {
+        exchange.points_balance = ms.points_balance;
+        setTimeout(() => toast(
+          `Exchange milestone · +${ms.points_awarded} Compound Points`), 350);
+      }
+    } catch (e) { /* next load retries */ }
+  }
+
   const haveFreshQuotes = Object.values(quotes).some((q) => !q.cached);
   if (haveFreshQuotes || !holdings.length) {
     recordSnapshot(summary, false);
@@ -2571,15 +2649,21 @@ async function renderMarket(main) {
   ]);
   const graphPoints = portfolioPoints(portfolio, snapshots);
 
-  // Group comparison by % return (names + totals only).
-  let comparison = null;
+  let leaderboards = null;
   try {
-    const { data, error } = await sb.rpc("portfolio_comparison",
+    const { data, error } = await sb.rpc("exchange_leaderboards",
       { p_group: groupId() });
-    if (!error) comparison = data;
-  } catch (e) { comparison = null; }
+    if (!error) leaderboards = data;
+  } catch (e) { leaderboards = null; }
 
-  // Weekly review status.
+  let admin = null;
+  if (isFoundingAdmin()) {
+    try {
+      const { data, error } = await sb.rpc("exchange_admin_overview");
+      if (!error) admin = data;
+    } catch (e) { admin = null; }
+  }
+
   const monday = (() => {
     const d = new Date(new Date().toLocaleString("en-US",
       { timeZone: "America/New_York" }));
@@ -2590,18 +2674,27 @@ async function renderMarket(main) {
     .select("id").eq("user_id", currentUser.id)
     .eq("week_start", monday).maybeSingle();
 
+  const positionById = {};
+  positions.forEach((pos) => { positionById[pos.id] = pos; });
   const holdingRows = holdings.map((h) => {
     const q = quotes[h.symbol];
     const value = q ? Number(h.shares) * q.price : null;
     const pl = q ? value - Number(h.shares) * Number(h.average_cost) : null;
+    const plPct = q && Number(h.average_cost) > 0
+      ? (q.price / Number(h.average_cost) - 1) * 100 : null;
+    const pos = positionById[h.position_id];
+    const daysHeld = pos
+      ? Math.max(0, Math.floor((Date.now() - new Date(pos.opened_at)) / 86400000))
+      : null;
     return `<div class="board-row holding-row">
       <span class="who"><strong>${esc(h.symbol)}</strong>
         <small>${Number(h.shares)} shares · avg ${fmtPrice(h.average_cost)}${q
           ? ` · last ${fmtPrice(q.price)}${q.cached ? " (cached)" : ""}`
-          : " · no quote yet"}</small></span>
+          : " · no quote yet"}${daysHeld != null
+          ? ` · held ${daysHeld} day${daysHeld === 1 ? "" : "s"}` : ""}</small></span>
       <span class="pts">${value == null ? "—" : fmtMoney(value)}
-        ${pl == null ? "" : `<small class="${gainClass(pl)}">${pl >= 0 ? "+" : ""}${fmtMoney(pl)}</small>`}</span>
-      <button class="chip" data-action="quote-symbol" data-symbol="${esc(h.symbol)}">Quote</button>
+        ${pl == null ? "" : `<small class="${gainClass(pl)}">${pl >= 0 ? "+" : ""}${fmtMoney(pl)} (${fmtPct(plPct)})</small>`}</span>
+      <button class="chip" data-action="quote-symbol" data-symbol="${esc(h.symbol)}">Trade</button>
     </div>`;
   }).join("");
 
@@ -2613,19 +2706,42 @@ async function renderMarket(main) {
       <span class="pts">${q ? fmtPrice(q.price) : "—"}
         ${q && q.changePercent != null
           ? `<small class="${gainClass(q.changePercent)}">${fmtPct(q.changePercent)}</small>` : ""}</span>
-      <button class="chip" data-action="quote-symbol" data-symbol="${esc(i.symbol)}">Quote</button>
+      <button class="chip" data-action="quote-symbol" data-symbol="${esc(i.symbol)}">Trade</button>
       <button class="chip" data-action="watch-remove" data-id="${i.id}">Remove</button>
     </div>`;
   }).join("");
 
-  const comparisonRows = comparison ? comparison.map((r, i) => `
+  const boardBtn = (key, label) =>
+    `<button class="chip${exchangeBoard === key ? " on" : ""}"
+      data-action="exchange-board" data-board="${key}">${label}</button>`;
+  const boardRows = (() => {
+    if (!leaderboards) return "";
+    const rows = [...leaderboards];
+    if (exchangeBoard === "returns") {
+      rows.sort((a, b) => Number(b.return_percent) - Number(a.return_percent));
+    } else if (exchangeBoard === "earners") {
+      rows.sort((a, b) =>
+        Number(b.points_lifetime_earned) - Number(a.points_lifetime_earned));
+    } else {
+      rows.sort((a, b) => Number(b.total_value) - Number(a.total_value));
+    }
+    return rows.map((r, i) => `
     <div class="board-row${i === 0 ? " first" : ""}${r.user_id === currentUser.id ? " me" : ""}">
       <span class="rank">${i + 1}</span>
-      <span class="who">${esc(r.display_name)}
-        <small>${fmtMoney(r.total_value)} total${Number(r.unpriced_count)
-          ? ` · ${r.unpriced_count} holding(s) unpriced` : ""}</small></span>
-      <span class="pts ${gainClass(r.return_percent)}">${fmtPct(r.return_percent)}</span>
-    </div>`).join("") : "";
+      <span class="who">${esc(r.display_name)}${r.trading_suspended
+        ? ` <span class="tag dim">Suspended</span>` : ""}
+        <small>${exchangeBoard === "earners"
+          ? `${r.points_lifetime_earned} lifetime pts · ${r.points_balance} available · ${r.points_redeemed} redeemed`
+          : `${fmtMoney(r.total_value)} total · ${fmtMoney(r.cash_balance)} cash${Number(r.unpriced_count)
+            ? ` · ${r.unpriced_count} holding(s) unpriced` : ""}`}</small></span>
+      <span class="pts ${exchangeBoard === "earners" ? "" : gainClass(r.return_percent)}">${
+        exchangeBoard === "earners"
+          ? r.points_lifetime_earned + " pts"
+          : exchangeBoard === "returns"
+            ? fmtPct(r.return_percent)
+            : fmtMoney(r.total_value)}</span>
+    </div>`).join("");
+  })();
 
   const researchCards = research.map((r) => `
     <article class="card">
@@ -2640,34 +2756,156 @@ async function renderMarket(main) {
       </div>` : ""}
     </article>`).join("");
 
-  const txnRows = transactions.map((t) => `
+  const rewardRows = myLedger.map((r) => `
     <div class="board-row">
-      <span class="who"><strong>${esc(t.side.toUpperCase())} ${esc(t.symbol)}</strong>
-        <small>${Number(t.shares)} @ ${fmtPrice(t.price)} · ${fmtWhen(t.created_at)}</small></span>
-      <span class="pts">${fmtMoney(t.total)}</span>
+      <span class="who"><strong>${esc(EXCHANGE_ACTIVITY_LABELS[r.activity_type]
+        || ACTIVITY_LABELS[r.activity_type] || r.activity_type)}</strong>
+        <small>${r.symbol ? esc(r.symbol) + " · " : ""}${fmtWhen(r.created_at)}${r.note
+          ? " · " + esc(r.note) : ""}${r.related_transaction_id
+          ? " · txn " + esc(String(r.related_transaction_id).slice(0, 8)) : ""}</small></span>
+      <span class="pts ${r.points >= 0 ? "gain" : "loss"}">${r.points > 0 ? "+" : ""}${r.points}</span>
     </div>`).join("");
 
+  // Unified activity ledger: trades + rewards + redemptions.
+  const activity = [
+    ...transactions.map((t) => ({
+      at: t.created_at,
+      title: `${t.side.toUpperCase()} ${t.symbol}`,
+      detail: `${Number(t.shares)} @ ${fmtPrice(t.price)} · ${fmtMoney(t.total)}`
+        + (t.realized_pnl != null
+          ? ` · realized ${Number(t.realized_pnl) >= 0 ? "+" : ""}${fmtMoney(t.realized_pnl)}` : "")
+        + (t.points_awarded ? ` · +${t.points_awarded} pts` : ""),
+      amount: (t.side === "buy" ? "-" : "+") + fmtMoney(t.total),
+    })),
+    ...myLedger.filter((r) => r.activity_type.startsWith("exchange_")
+        || r.activity_type === "admin_adjustment").map((r) => ({
+      at: r.created_at,
+      title: EXCHANGE_ACTIVITY_LABELS[r.activity_type] || r.activity_type,
+      detail: `${r.symbol ? r.symbol + " · " : ""}${r.note || ""}`,
+      amount: `${r.points > 0 ? "+" : ""}${r.points} pts`,
+    })),
+    ...cashLedger.map((c) => ({
+      at: c.created_at,
+      title: c.entry_type === "points_redemption"
+        ? "Points redeemed for virtual cash" : "Admin cash adjustment",
+      detail: `${c.note || ""} · balance ${fmtMoney(c.cash_balance_after)}`,
+      amount: `${Number(c.cash_delta) >= 0 ? "+" : "-"}${fmtMoney(Math.abs(Number(c.cash_delta)))}`,
+    })),
+  ].sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, 60);
+  const activityRows = activity.map((a) => `
+    <div class="board-row">
+      <span class="who"><strong>${esc(a.title)}</strong>
+        <small>${esc(a.detail)} · ${fmtWhen(a.at)}</small></span>
+      <span class="pts">${esc(a.amount)}</span>
+    </div>`).join("");
+
+  const adminHTML = !isFoundingAdmin() ? "" : `
+    <div class="rule"></div>
+    <h3 class="section-title">Exchange Admin</h3>
+    ${!admin ? `<div class="empty"><h3>Admin data unavailable</h3>
+      <p>Run supabase/exchange.sql, then reload.</p></div>` : `
+    <article class="card">
+      <p class="note">Trades ${admin.totals.trade_count} · volume ${fmtMoney(admin.totals.trade_volume)}
+        · points redeemed ${admin.totals.points_redeemed}
+        · open positions ${admin.totals.open_positions}.
+        Corrections are audited adjustment entries — history is never silently edited.</p>
+      <div class="board" style="margin-top:14px">
+      ${admin.members.map((m) => `
+        <div class="board-row">
+          <span class="who"><strong>${esc(m.display_name)}</strong>
+            <small>${fmtMoney(m.total_value)} total · ${fmtMoney(m.cash_balance)} cash
+              · ${m.points_balance} pts available · ${m.points_lifetime_earned} lifetime
+              · realized ${fmtMoney(m.realized_pnl)}${m.trading_suspended
+                ? " · TRADING SUSPENDED" : ""}</small></span>
+          <button class="chip" data-action="admin-suspend" data-id="${m.user_id}"
+            data-suspended="${m.trading_suspended}">
+            ${m.trading_suspended ? "Reinstate" : "Suspend Trading"}</button>
+        </div>`).join("")}
+      </div>
+      <form id="admin-adjust-form" class="form-card" style="margin-top:18px">
+        <h3>Audited Correction</h3>
+        <div class="form-grid">
+          <div><label for="admin-adjust-user">Member</label>
+            <select id="admin-adjust-user">
+              ${admin.members.map((m) =>
+                `<option value="${m.user_id}">${esc(m.display_name)}</option>`).join("")}
+            </select></div>
+          <div><label for="admin-adjust-points">Points adjustment</label>
+            <input id="admin-adjust-points" type="number" step="1" value="0"></div>
+          <div><label for="admin-adjust-cash">Virtual cash adjustment ($)</label>
+            <input id="admin-adjust-cash" type="number" step="any" value="0"></div>
+        </div>
+        <label for="admin-adjust-reason">Reason (required, recorded in audit log)</label>
+        <input id="admin-adjust-reason" type="text" maxlength="300" required>
+        <button class="btn small" type="submit">Apply Audited Correction</button>
+        <p class="form-msg" id="admin-adjust-msg" role="status"></p>
+      </form>
+    </article>
+    <div class="grid two">
+      <article class="card"><h3>All Transactions</h3>
+        <div class="board" style="margin-top:14px">
+        ${admin.transactions.slice(0, 30).map((t) => `
+          <div class="board-row"><span class="who"><strong>${esc(t.side.toUpperCase())} ${esc(t.symbol)}</strong>
+            <small>${esc(t.display_name)} · ${Number(t.shares)} @ ${fmtPrice(t.price)} · ${fmtWhen(t.created_at)}</small></span>
+            <span class="pts">${fmtMoney(t.total)}</span></div>`).join("")
+          || `<p class="note">No trades yet.</p>`}
+        </div></article>
+      <article class="card"><h3>Reward History</h3>
+        <div class="board" style="margin-top:14px">
+        ${admin.rewards.slice(0, 30).map((r) => `
+          <div class="board-row"><span class="who"><strong>${esc(EXCHANGE_ACTIVITY_LABELS[r.activity_type] || r.activity_type)}</strong>
+            <small>${esc(r.display_name)}${r.symbol ? " · " + esc(r.symbol) : ""} · ${fmtWhen(r.created_at)}</small></span>
+            <span class="pts">${r.points > 0 ? "+" : ""}${r.points}</span></div>`).join("")
+          || `<p class="note">No Exchange rewards yet.</p>`}
+        </div></article>
+    </div>
+    <article class="card" style="margin-top:16px"><h3>Audit Log</h3>
+      <div class="board" style="margin-top:14px">
+      ${admin.audit_log.slice(0, 30).map((a) => `
+        <div class="board-row"><span class="who"><strong>${esc(a.action)}</strong>
+          <small>${esc(nameOf(a.admin_id))} → ${esc(nameOf(a.target_user_id))}
+            · ${esc(JSON.stringify(a.details))} · ${fmtWhen(a.created_at)}</small></span></div>`).join("")
+        || `<p class="note">No admin actions recorded.</p>`}
+      </div></article>`}`;
+
   main.innerHTML = `
-    ${pageHead("The Compound · The Market", "The Market",
-      "Simulated paper trading on real quotes. Every founder starts with $2,000 in virtual capital — percentage return decides, not account size. No real money, ever.")}
+    ${pageHead("The Compound · Stock Market Exchange", "The Exchange",
+      "Simulated trading on real quotes. Compound Points reward verified trading activity and redeem 1:1 into virtual cash. Points have no real-world cash value; virtual cash cannot be withdrawn. No real money, ever.")}
+    ${exchangeError ? `<div class="empty market-offline">
+      <h3>Exchange rewards not connected yet</h3>
+      <p>Run <code>supabase/exchange.sql</code> to enable points, redemption,
+      and leaderboards. Trading below still works on the existing Market.</p></div>` : ""}
+    ${exchange && exchange.trading_suspended ? `<div class="empty market-offline">
+      <h3>Trading suspended</h3>
+      <p>${esc(exchange.suspension_reason || "Contact the founding admin.")}</p></div>` : ""}
     ${marketConnected ? "" : `<div class="empty market-offline">
       <h3>Market data not connected yet</h3>
       <p>Quotes need a free Twelve Data API key in <code>assets/js/config.js</code>
       (<code>TWELVE_DATA_API_KEY</code>). Until then, prices are not shown and
-      trading is disabled — nothing here is fabricated. Your portfolio,
-      watchlist, and research below still work.</p></div>`}
+      trading is disabled — nothing here is fabricated.</p></div>`}
     <div class="grid">
       <article class="card"><h3>Portfolio Value</h3>
         <div class="big">${fmtMoney(summary.total)}</div>
         <p class="note"><span class="${gainClass(summary.returnPercent)}">${fmtPct(summary.returnPercent)}</span>
-          vs ${fmtMoney(summary.start)} start${summary.unpriced
+          vs ${fmtMoney(summary.start)} effective capital${summary.unpriced
             ? ` · ${summary.unpriced} holding(s) without a quote yet` : ""}</p></article>
       <article class="card"><h3>Virtual Cash</h3>
         <div class="big">${fmtMoney(summary.cash)}</div>
-        <p class="note">Available to trade.</p></article>
+        <p class="note">Available buying power. Simulated only.</p></article>
+      <article class="card"><h3>Compound Points</h3>
+        <div class="big">${pointsBalance}</div>
+        <p class="note">${exchange
+          ? `${exchange.points_lifetime_earned} lifetime earned · ${exchange.points_redeemed} redeemed`
+          : "Rewards center below."}</p></article>
+      <article class="card"><h3>Realized P/L</h3>
+        <div class="big ${gainClass(realized)}">${realized >= 0 ? "+" : ""}${fmtMoney(realized)}</div>
+        <p class="note">Banked from closed sales.</p></article>
+      <article class="card"><h3>Unrealized P/L</h3>
+        <div class="big ${gainClass(unrealized)}">${unrealized >= 0 ? "+" : ""}${fmtMoney(unrealized)}</div>
+        <p class="note">${holdings.length} open position${holdings.length === 1 ? "" : "s"} at latest known quotes.</p></article>
       <article class="card"><h3>Holdings Value</h3>
         <div class="big">${fmtMoney(summary.holdingsValue)}</div>
-        <p class="note">${holdings.length} position${holdings.length === 1 ? "" : "s"} at latest known quotes.</p></article>
+        <p class="note">Delayed quotes, labeled with as-of time.</p></article>
     </div>
     <div class="rule"></div>
     <h3 class="section-title">Your Investments</h3>
@@ -2675,27 +2913,74 @@ async function renderMarket(main) {
     <div class="rule"></div>
     <h3 class="section-title">Quote & Trade</h3>
     <form id="quote-form" class="card form-card">
-      <label for="quote-symbol">Symbol</label>
+      <label for="quote-symbol">Ticker or company name</label>
       <div class="trade-row">
-        <input id="quote-symbol" type="text" maxlength="10" required
-          placeholder="e.g. AAPL" autocapitalize="characters" autocomplete="off"
+        <input id="quote-symbol" type="text" maxlength="40" required
+          placeholder="e.g. AAPL or Apple" autocomplete="off"
           ${marketConnected ? "" : "disabled"}>
-        <button class="btn small" type="submit" ${marketConnected ? "" : "disabled"}>Get Quote</button>
+        <button class="btn small" type="submit" ${marketConnected ? "" : "disabled"}>Search</button>
       </div>
       <p class="form-msg" id="quote-msg" role="status"></p>
+      <div id="symbol-results"></div>
     </form>
     <div id="quote-slot" style="margin-top:16px"></div>
     <div class="grid two">
       <article class="card"><h3>Your Holdings</h3>
         <div class="board" style="margin-top:14px">
-          ${holdingRows || `<p class="note">No positions yet. Get a quote above and make the first move.</p>`}
+          ${holdingRows || `<p class="note">No positions yet. Search above and make the first move — opening a position earns +2 points.</p>`}
         </div></article>
-      <article class="card"><h3>Brotherhood Returns</h3>
-        <div class="board" style="margin-top:14px">
-          ${comparisonRows || `<p class="note">Comparison loads once supabase/phase3.sql has run.</p>`}
+      <article class="card"><h3>Exchange Leaderboard</h3>
+        <div class="period-row" style="margin-top:12px">
+          ${boardBtn("portfolio", "Top Portfolio")}
+          ${boardBtn("returns", "Best Returns")}
+          ${boardBtn("earners", "Top Earners")}
         </div>
-        <p class="note small">Ranked by % return. Holdings stay private — only totals show.</p></article>
+        <div class="board">
+          ${boardRows || `<p class="note">Leaderboard loads once supabase/exchange.sql has run.</p>`}
+        </div>
+        <p class="note small">Verified portfolio and reward data only. Holdings detail stays private.</p></article>
     </div>
+    <div class="rule"></div>
+    <h3 class="section-title">Compound Rewards Center</h3>
+    <div class="grid">
+      <article class="card"><h3>Available Points</h3>
+        <div class="big">${pointsBalance}</div>
+        <p class="note">Redeem 1:1 into virtual cash. Irreversible.</p></article>
+      <article class="card"><h3>Lifetime Earned</h3>
+        <div class="big">${exchange ? exchange.points_lifetime_earned : "—"}</div>
+        <p class="note">All verified awards, ledger-backed.</p></article>
+      <article class="card"><h3>Redeemed</h3>
+        <div class="big">${exchange ? exchange.points_redeemed : "—"}</div>
+        <p class="note">Converted to virtual cash so far.</p></article>
+    </div>
+    <form id="redeem-form" class="card form-card" style="margin-top:16px">
+      <label for="redeem-points">Points to redeem (1 point = $1 virtual cash)</label>
+      <div class="trade-row">
+        <input id="redeem-points" type="number" min="1" step="1"
+          max="${pointsBalance}" placeholder="e.g. 50" required>
+        <button class="btn small" type="submit" ${pointsBalance > 0 ? "" : "disabled"}>
+          Redeem Points</button>
+      </div>
+      <p class="note small">20 pts = $20 · 50 = $50 · 100 = $100 · 250 = $250 · 500 = $500.
+        Redeemed points cannot be refunded.</p>
+      <p class="form-msg" id="redeem-msg" role="status"></p>
+    </form>
+    <article class="card" style="margin-top:16px"><h3>Rewards History</h3>
+      <div class="board" style="margin-top:14px">
+        ${rewardRows || `<p class="note">No rewards yet. Your 20-point welcome lands on first Exchange visit.</p>`}
+      </div></article>
+    <article class="card" style="margin-top:16px"><h3>How Points Are Earned</h3>
+      <div class="board" style="margin-top:14px">
+        ${[["Open a new position", "+2"], ["Sell at a profit", "+5 (partial sales proportional, cap 5 per position)"],
+           ["Sell at a loss", "0 — never deducted"], ["Hold 7 days", "+2"],
+           ["Hold 30 days", "+5"], ["Position reaches 5% profit", "+3"],
+           ["Position reaches 10% profit", "+5"],
+           ["Close an entire position profitably", "+3 bonus"]]
+          .map(([what, pts]) => `<div class="board-row">
+            <span class="who">${esc(what)}</span><span class="pts">${esc(pts)}</span></div>`).join("")}
+      </div>
+      <p class="note small">Every reward is calculated server-side and recorded once — duplicates are impossible.</p>
+    </article>
     <div class="rule"></div>
     ${stocksToWatchHTML(stocksWatch)}
     <div class="rule"></div>
@@ -2746,10 +3031,11 @@ async function renderMarket(main) {
            </form>`}
     </article>
     <div class="rule"></div>
-    <h3 class="section-title">Transaction History</h3>
+    <h3 class="section-title">Activity History</h3>
     <article class="card"><div class="board">
-      ${txnRows || `<p class="note">No trades yet. History is permanent and server-recorded.</p>`}
-    </div></article>`;
+      ${activityRows || `<p class="note">No activity yet. Trades, rewards, redemptions, and milestones will ledger here.</p>`}
+    </div></article>
+    ${adminHTML}`;
 
   const showQuote = async (symbol) => {
     const slot = $("#quote-slot");
@@ -2771,14 +3057,31 @@ async function renderMarket(main) {
       const holding = holdings.find((h) => h.symbol === symbol) || null;
       slot.innerHTML = quoteCardHTML(q, holding);
       const sharesInput = $("#trade-shares");
+      const dollarsInput = $("#trade-dollars");
       const estimate = $("#trade-estimate");
       const updateEstimate = () => {
         const n = Number(sharesInput.value);
-        estimate.textContent = n > 0
-          ? `Estimated total ${fmtMoney(n * q.price)} at ${fmtPrice(q.price)} · cash available ${fmtMoney(summary.cash)}`
-          : "";
+        if (!(n > 0)) { estimate.textContent = ""; return; }
+        const sellPl = holding
+          ? n * (q.price - Number(holding.average_cost)) : null;
+        estimate.textContent =
+          `Estimated total ${fmtMoney(n * q.price)} at ${fmtPrice(q.price)}`
+          + ` · cash available ${fmtMoney(summary.cash)}`
+          + (holding
+            ? ` · you hold ${Number(holding.shares)} shares`
+              + ` · selling ${n} realizes about ${sellPl >= 0 ? "+" : ""}${fmtMoney(sellPl)}`
+            : ` · opening a new position earns +2 points`);
       };
-      sharesInput.addEventListener("input", updateEstimate);
+      sharesInput.addEventListener("input", () => {
+        const n = Number(sharesInput.value);
+        if (n > 0) dollarsInput.value = (n * q.price).toFixed(2);
+        updateEstimate();
+      });
+      dollarsInput.addEventListener("input", () => {
+        const d = Number(dollarsInput.value);
+        if (d > 0) sharesInput.value = (d / q.price).toFixed(6);
+        updateEstimate();
+      });
       updateEstimate();
       try {
         if (!tdCanSpendBackground(1)) throw new Error("deferred");
@@ -2799,16 +3102,63 @@ async function renderMarket(main) {
     }
   };
   main._showQuote = showQuote;
+  main._exchangeHoldings = holdings;
 
   $("#quote-form").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const symbol = $("#quote-symbol").value.trim().toUpperCase();
-    if (!validSymbol(symbol)) {
-      setMsg("quote-msg", "Enter a valid ticker symbol.");
+    const raw = $("#quote-symbol").value.trim();
+    const symbol = raw.toUpperCase();
+    setMsg("quote-msg", "");
+    $("#symbol-results").innerHTML = "";
+    if (validSymbol(symbol)) {
+      await showQuote(symbol);
       return;
     }
-    setMsg("quote-msg", "");
-    await showQuote(symbol);
+    // Company-name search via Twelve Data symbol_search
+    // (user-initiated, one credit).
+    try {
+      const data = await tdFetch(
+        "symbol_search?symbol=" + encodeURIComponent(raw) + "&outputsize=8", 1);
+      const results = (data.data || [])
+        .filter((r) => validSymbol(String(r.symbol || "").toUpperCase()))
+        .slice(0, 8);
+      if (!results.length) {
+        setMsg("quote-msg", "No matches. Try a ticker symbol.");
+        return;
+      }
+      $("#symbol-results").innerHTML =
+        `<div class="board" style="margin-top:14px">` + results.map((r) => `
+        <div class="board-row">
+          <span class="who"><strong>${esc(String(r.symbol).toUpperCase())}</strong>
+            <small>${esc(r.instrument_name || "")}${r.exchange
+              ? " · " + esc(r.exchange) : ""}</small></span>
+          <button class="chip" type="button" data-action="quote-symbol"
+            data-symbol="${esc(String(r.symbol).toUpperCase())}">Quote</button>
+        </div>`).join("") + `</div>`;
+    } catch (err) {
+      setMsg("quote-msg", err.message);
+    }
+  });
+  $("#redeem-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const pts = Math.floor(Number($("#redeem-points").value));
+    if (!(pts > 0)) { setMsg("redeem-msg", "Enter points to redeem."); return; }
+    const ok = window.confirm(
+      `Redeem ${pts} Compound Points for ${fmtMoney(pts)} virtual cash? `
+      + "This is irreversible — redeemed points cannot be refunded.");
+    if (!ok) return;
+    busy(e.target, true);
+    const key = (window.crypto && crypto.randomUUID)
+      ? crypto.randomUUID()
+      : "redeem-" + Date.now() + "-" + Math.random().toString(36).slice(2);
+    const { data, error } = await sb.rpc("redeem_points", {
+      p_points: pts, p_idempotency_key: key,
+    });
+    busy(e.target, false);
+    if (error) { setMsg("redeem-msg", error.message); return; }
+    toast(data.already ? data.message
+      : `Redeemed ${data.points_redeemed} pts · cash ${fmtMoney(data.cash_balance)}`);
+    goTo("market");
   });
   $("#watch-form").addEventListener("submit", async (e) => {
     e.preventDefault(); busy(e.target, true); setMsg("watch-msg", "");
@@ -2867,7 +3217,25 @@ async function renderMarket(main) {
       goTo("market");
     });
   }
+  const adjustForm = $("#admin-adjust-form");
+  if (adjustForm) {
+    adjustForm.addEventListener("submit", async (e) => {
+      e.preventDefault(); busy(e.target, true);
+      setMsg("admin-adjust-msg", "");
+      const { data, error } = await sb.rpc("admin_adjust_exchange", {
+        p_user: $("#admin-adjust-user").value,
+        p_points_delta: Math.floor(Number($("#admin-adjust-points").value) || 0),
+        p_cash_delta: Number($("#admin-adjust-cash").value) || 0,
+        p_reason: $("#admin-adjust-reason").value.trim(),
+      });
+      busy(e.target, false);
+      if (error) { setMsg("admin-adjust-msg", error.message); return; }
+      toast("Audited correction applied.");
+      goTo("market");
+    });
+  }
 }
+
 
 /* ---------------- Game Day (Phase 3) ----------------
    Schedules/scores: ESPN public scoreboard API — verified
@@ -3379,10 +3747,26 @@ document.addEventListener("click", async (e) => {
       }
       const side = btn.dataset.side;
       const total = shares * marketQuote.price;
-      const ok = window.confirm(
+      const main = $("#main");
+      const holding = (main._exchangeHoldings || [])
+        .find((h) => h.symbol === marketQuote.symbol);
+      let confirmText =
         `${side === "buy" ? "Buy" : "Sell"} ${shares} share(s) of ` +
         `${marketQuote.symbol} at ${fmtPrice(marketQuote.price)} ` +
-        `(est. ${fmtMoney(total)})? Paper trade — virtual capital only.`);
+        `(est. ${fmtMoney(total)})? Simulated trade — virtual capital only.`;
+      if (side === "sell" && holding) {
+        const realized = shares * (marketQuote.price
+          - Number(holding.average_cost));
+        confirmText += ` Estimated realized P/L ${realized >= 0 ? "+" : ""}`
+          + `${fmtMoney(realized)} (avg cost ${fmtPrice(holding.average_cost)}).`
+          + (realized > 0
+            ? " Profitable sales earn Compound Points."
+            : " Loss sales never deduct points.");
+      }
+      if (side === "buy" && !holding) {
+        confirmText += " Opening a new position earns +2 Compound Points.";
+      }
+      const ok = window.confirm(confirmText);
       if (!ok) return;
       if (!btn.dataset.idempotency) {
         btn.dataset.idempotency = (window.crypto && crypto.randomUUID)
@@ -3401,7 +3785,12 @@ document.addEventListener("click", async (e) => {
       if (error) throw error;
       toast(data.already ? data.message
         : `${side === "buy" ? "Bought" : "Sold"} ${Number(data.shares)} ` +
-          `${data.symbol} · cash ${fmtMoney(data.cash_balance)}`);
+          `${data.symbol} · cash ${fmtMoney(data.cash_balance)}`
+          + (data.realized_pnl != null
+            ? ` · realized ${Number(data.realized_pnl) >= 0 ? "+" : ""}${fmtMoney(data.realized_pnl)}`
+            : "")
+          + (data.points_awarded
+            ? ` · +${data.points_awarded} Compound Points` : ""));
       // Graph point right after the trade (forced past throttle),
       // valued from cached quotes — no extra market-data spend.
       try {
@@ -3411,6 +3800,29 @@ document.addEventListener("click", async (e) => {
         await recordSnapshot(
           portfolioSummary(bundle.portfolio, bundle.holdings, cached), true);
       } catch (e) { /* best-effort */ }
+      goTo("market");
+      return;
+    }
+
+    if (action === "exchange-board") {
+      exchangeBoard = btn.dataset.board;
+      goTo("market");
+      return;
+    }
+
+    if (action === "admin-suspend") {
+      const suspended = btn.dataset.suspended === "true";
+      const reason = suspended ? null
+        : window.prompt("Reason for suspending trading (recorded in audit log):", "");
+      if (!suspended && reason === null) return;
+      btn.disabled = true;
+      const { error } = await sb.rpc("admin_set_trading_suspension", {
+        p_user: btn.dataset.id,
+        p_suspended: !suspended,
+        p_reason: reason,
+      });
+      if (error) throw error;
+      toast(suspended ? "Trading reinstated." : "Trading suspended.");
       goTo("market");
       return;
     }

@@ -359,3 +359,8 @@ article.card textarea:focus{outline:none;border-color:var(--gold)}
 .season-score{font-family:var(--condensed);font-size:1.15rem;
   letter-spacing:.04em;color:var(--ivory);white-space:nowrap}
 .season-row .chip{flex:none}
+
+/* ---------- Stock Market Exchange (merge) ---------- */
+#redeem-form .trade-row input{flex:0 1 220px}
+#admin-adjust-form select{width:100%;background:var(--midnight);border:1px solid var(--line);border-radius:9px;color:var(--ivory);padding:12px 13px;font-size:1rem;font-family:inherit}
+#symbol-results .board-row{padding:9px 4px}

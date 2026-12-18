@@ -292,6 +292,54 @@ with `?v=8`).
   `phase4.sql` (idempotent), then deploy the frontend
   (assets cache-busted with `?v=9`).
 
+## Stock Market Exchange (merge build, 2026-12-18)
+
+The Market is now **The Exchange** — a merge, not a reset. Existing
+portfolios ($2,000 start), cash, holdings, transactions, and point
+balances were preserved; nobody restarted at 20 points / $0.
+
+- **Dashboard** — portfolio value, virtual cash, Compound Points,
+  realized/unrealized P/L, return % (against effective capital:
+  start + redeemed + admin cash adjustments, so redeeming points
+  cannot inflate return), holdings, recent activity, search by
+  ticker or company name, quick buy/sell with dollar-or-shares
+  fractional entry and confirmation (sell shows estimated realized
+  P/L). Simulated trading, delayed Twelve Data quotes with as-of
+  timestamps.
+- **Rewards** (server-side, duplicate-proof): one-time 20-point
+  Exchange welcome on first visit; buy new position +2 (adds +0);
+  profitable sell +5 (partial sales proportional —
+  round(5 × fraction sold), minimum 1, cumulative cap 5 per
+  position); loss sell +0, never deducted; hold 7d +2 / 30d +5;
+  position profit 5% +3 / 10% +5; full profitable close +3 cycle
+  bonus. Holding/profit milestones check on Exchange load and at
+  trade time via RPC (no cron).
+- **Redemption** — points and virtual cash are separate balances;
+  redeem any amount 1:1 (20 pts = $20), irreversible, RPC-secured,
+  no negative balances. Redeeming spends available points but does
+  not erase League standing (standings exclude redemptions).
+- **Rewards Center + Activity History** — available/lifetime/
+  redeemed points, full reward history (date, activity, ticker,
+  points, transaction id), unified trades/rewards/redemptions ledger.
+- **Leaderboards** — Top Portfolio / Best Returns / Top Earners
+  tabs from verified data; holdings detail stays private.
+- **Admin** (founding admin only) — all member portfolios,
+  balances, transactions, rewards, market totals, trading
+  suspension toggle, and corrections only as audited adjustment
+  entries (`admin_audit_log`); history is never silently edited.
+- **Data** (`supabase/exchange.sql`, idempotent) — extends existing
+  tables; adds `stock_positions` (lifecycle: opened_at, milestone
+  flags, realized P/L), `virtual_cash_ledger`, `admin_audit_log`,
+  suspension + realized/redeemed columns on `portfolios`, and
+  symbol/transaction columns on `point_ledger`. Historical trades
+  were backfilled into lifecycle positions with realized P/L and
+  **no retroactive points**; open positions keep future milestone
+  eligibility. Spec tables map onto existing ones (see header of
+  exchange.sql). New tables: RLS + select grants, RPC-only writes.
+- **Setup** — run `supabase/exchange.sql` once after phase4b.sql,
+  deploy frontend (assets cache-busted `?v=11`).
+
+
 ## Setup (one time)
 
 1. **Create the Supabase project.** supabase.com → New project → name it
